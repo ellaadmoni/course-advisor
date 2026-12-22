@@ -1,0 +1,18 @@
+# סודות
+.env
+.streamlit/secrets.toml
+
+# פייתון
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# סיכום שיחה פנימי (הכוכבית תופסת גם project-summary.md.md)
+project-summary.md*
+
+# מערכת הפעלה ועורכים
+.DS_Store
+.vscode/
+.idea/
