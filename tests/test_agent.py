@@ -81,3 +81,9 @@ def test_max_steps(ctx):
     chat = scripted(*[call("check_eligibility", {}, cid=f"c{i}") for i in range(20)])
     r = ask(Conversation(system="sys"), ctx, chat, "?")
     assert r["status"] == "max_steps"
+
+
+def test_think_text_is_removed():
+    # מודלים כמו Qwen מחזירים "חשיבה" בתוך <think>. היא לא אמורה להגיע לסטודנטית
+    assert agent.clean_content("<think>בודק קורסים...</think>\nהנה המערכת") == "הנה המערכת"
+    assert agent.clean_content(None) is None

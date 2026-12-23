@@ -9,6 +9,7 @@
 """
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -25,6 +26,16 @@ class LLMError(Exception):
     """שגיאה אחרת מול הספק (מפתח שגוי, מודל לא קיים, תקלת רשת)."""
 
 
+THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+
+def clean_content(text):
+    """מנקה את טקסט ה'חשיבה' שחלק מהמודלים (למשל Qwen) מחזירים בתוך <think>...</think>."""
+    if not text:
+        return text
+    return THINK_RE.sub("", text).strip()
+
+
 # ------------------------------------------------------------- חיבור למודל
 def make_chat_fn(model_name, api_key=None):
     """מחזיר פונקציה chat(messages, tools) -> {"content", "tool_calls"} עבור המודל שנבחר."""
@@ -39,13 +50,14 @@ def make_chat_fn(model_name, api_key=None):
                     timeout=AGENT_SETTINGS["request_timeout"], max_retries=0)
 
     def chat(messages, tools):
+        bad_tool_calls = 0
         for attempt in range(AGENT_SETTINGS["max_retries"] + 1):
             try:
                 resp = client.chat.completions.create(
                     model=cfg["model"], messages=messages, tools=tools, tool_choice="auto",
                     temperature=AGENT_SETTINGS["temperature"])
                 msg = resp.choices[0].message
-                return {"content": msg.content,
+                return {"content": clean_content(msg.content),
                         "tool_calls": [{"id": tc.id, "name": tc.function.name,
                                         "arguments": tc.function.arguments}
                                        for tc in (msg.tool_calls or [])]}
@@ -61,9 +73,21 @@ def make_chat_fn(model_name, api_key=None):
                         pass
                 time.sleep(wait)
             except APIStatusError as e:
+                # 400 אצל Groq מגיע לרוב כשהמודל ייצר קריאת כלי לא תקינה (tool_use_failed).
+                # זו תקלה רגעית של המודל, ולכן מנסים שוב עד פעמיים.
+                if e.status_code == 400 and bad_tool_calls < 2:
+                    bad_tool_calls += 1
+                    continue
+                if e.status_code == 400:
+                    raise LLMError("המודל החזיר קריאת כלי לא תקינה כמה פעמים ברצף. נסי לנסח מחדש, או בחרי מודל אחר.") from e
+                if e.status_code == 404:
+                    raise LLMError("המודל הזה לא זמין אצל הספק (ייתכן שהוסר). בחרי מודל אחר בסרגל הצד.") from e
+                if e.status_code in (401, 403):
+                    raise LLMError("מפתח ה-API לא תקין או שאין לו הרשאה. בדקי את הקובץ .env.") from e
                 raise LLMError(f"הספק החזיר שגיאה {e.status_code}") from e
             except APIConnectionError as e:
                 raise LLMError("אין חיבור לספק המודל") from e
+        raise LLMError("המודל לא הצליח להחזיר תשובה תקינה. נסי שוב.")
     return chat
 
 
