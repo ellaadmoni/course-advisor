@@ -5,6 +5,7 @@
 import csv
 import html
 import os
+import re
 from datetime import date
 
 import pandas as pd
@@ -126,18 +127,61 @@ def timetable_html(sections):
     return "".join(rows) + "</table>"
 
 
+def collect_alerts(steps):
+    """אזהרות מתוך תוצאות הכלים, כדי להציג אותן בבירור מעל התשובה ולא לקבור אותן בטקסט.
+    מחזיר רשימה של (רמה, טקסט). רמה: error / warning."""
+    alerts, seen = [], set()
+
+    def add(level, text):
+        if text not in seen:
+            seen.add(text)
+            alerts.append((level, text))
+
+    for s in steps:
+        r = s["result"] or {}
+        if s["tool"] == "check_eligibility":
+            for e in r.get("results", []):
+                if e.get("status") == "already_passed":
+                    continue
+                if e.get("can_register_now") is False:
+                    add("error", f"**{e.get('label', e['course_id'])}** – אי אפשר להירשם: "
+                                 + "; ".join(e.get("reasons_cannot_register", [])))
+        if s["tool"] == "build_schedule":
+            status = r.get("status")
+            if status == "not_allowed":
+                for pr in r.get("problems", []):
+                    reasons = pr.get("reasons_cannot_register") or [pr.get("message", "")]
+                    add("error", f"**{pr.get('label', pr.get('course_id'))}** – " + "; ".join(reasons))
+            elif status == "over_credit_limit":
+                add("error", r.get("message", "חריגה ממגבלת נקודות הזכות"))
+            elif status == "constraints_block_core":
+                fix = r.get("allowing_one_of_these_days_fixes_it") or []
+                extra = f" שחרור של אחד הימים האלה פותר את זה: {', '.join(fix)}." if fix else ""
+                if r.get("removing_hour_limits_fixes_it"):
+                    extra += " ביטול מגבלת השעות פותר את זה."
+                add("error", r.get("message", "") + extra)
+            elif status in ("infeasible", "core_conflict"):
+                lines = r.get("explanation") or [r.get("reason", "אין מערכת אפשרית")]
+                add("error", "אין מערכת אפשרית. " + " | ".join(lines))
+            for x in r.get("not_included", []):
+                add("warning", f"**{x['name']} ({x['course_id']})** לא נכנס למערכת: {x['reason']}")
+            for w in r.get("exam_warnings", []):
+                add("warning", w.get("message") or f"שני מבחנים באותו יום ({w['date']})")
+    return alerts
+
+
 def render_visuals(steps):
     """טבלאות וגרפים לפי מה שהכלים החזירו בתור הזה."""
     plan = next((s["result"]["recommended_plan"] for s in reversed(steps)
                  if s["tool"] == "check_eligibility" and "recommended_plan" in s["result"]), None)
     if plan:
         st.dataframe(pd.DataFrame([{
-            "קוד": p["course_id"], "קורס": p["name"], "נ\"ז": p["credits"], "קבוצה": p["group"],
+            "קורס": p["name"], "קוד": p["course_id"], "נ\"ז": p["credits"], "קבוצה": p["group"],
             "למה": p["reason"], "פותח קורסים": len(p["unlocks"])} for p in plan["plan"]]),
             hide_index=True, width="stretch")
         if plan["blocked_mandatory"]:
             st.info("קורסי חובה שאי אפשר לקחת עכשיו: " + "; ".join(
-                f"{b['course_id']} {b['name']} ({b['reason']})" for b in plan["blocked_mandatory"]))
+                f"{b['name']} ({b['course_id']}): {b['reason']}" for b in plan["blocked_mandatory"]))
     sched = next((s["result"] for s in reversed(steps)
                   if s["tool"] == "build_schedule" and s["result"].get("status") in ("ok", "ok_partial")), None)
     if sched:
@@ -149,11 +193,6 @@ def render_visuals(steps):
                 c2.metric("שעות חלון", o["gap_hours"])
                 c3.metric("נקודות זכות", sched["total_credits"])
                 st.markdown(timetable_html(o["sections"]), unsafe_allow_html=True)
-        if sched.get("not_included"):
-            st.warning("לא נכנסו למערכת: " + "; ".join(
-                f"{x['course_id']} {x['name']} ({x['reason']})" for x in sched["not_included"]))
-        for w in sched.get("exam_warnings", []):
-            st.warning(f"שני מבחנים באותו יום ({w['date']}): {', '.join(w['courses'])}")
         return
     if plan:
         return
@@ -163,17 +202,19 @@ def render_visuals(steps):
         status_he = {"eligible": "✅ זכאית", "missing_prereqs": "❌ חסרות דרישות קדם",
                      "already_passed": "✔️ כבר עברה", "not_found": "⚠️ לא נמצא"}
         st.dataframe(pd.DataFrame([{
-            "קוד": r["course_id"], "קורס": r.get("name", ""), "סטטוס": status_he.get(r["status"], r["status"]),
-            "מה חסר": "; ".join(r.get("missing", [])) or r.get("note", "")} for r in elig["results"]]),
+            "קורס": r.get("name", ""), "קוד": r["course_id"],
+            "דרישות קדם": status_he.get(r["status"], r["status"]),
+            "אפשר להירשם": "✅ כן" if r.get("can_register_now") else "❌ לא",
+            "סיבות": "; ".join(r.get("reasons_cannot_register", []))} for r in elig["results"]]),
             hide_index=True, width="stretch")
         return
     found = next((s["result"] for s in reversed(steps)
                   if s["tool"] == "search_courses" and s["result"].get("courses")), None)
     if found and len(found["courses"]) > 1:
         st.dataframe(pd.DataFrame([{
-            "קוד": c["course_id"], "קורס": c["name"], "נ\"ז": c["credits"], "קטגוריה": c["category"],
+            "קורס": c["name"], "קוד": c["course_id"], "נ\"ז": c["credits"], "קטגוריה": c["category"],
             "נפתח": "כן" if c["offered_this_semester"] else "לא",
-            "הרצאות": ", ".join(f"{s['day']} {s['time']}" for s in c["sections"] if s["kind"] == "הרצאה"),
+            "הרצאות": ", ".join(f"{s['day']} {s.get('hours_he', s['time'])}" for s in c["sections"] if s["kind"] == "הרצאה"),
             "מבחן": c["exam_date"] or ""} for c in found["courses"]]),
             hide_index=True, width="stretch")
 
@@ -232,7 +273,11 @@ def show_message(m):
         if m.get("error"):
             st.error(m["text"])
         else:
-            st.markdown(m["text"])
+            if m["role"] == "assistant":
+                for level, text in collect_alerts(m.get("steps", [])):
+                    (st.error if level == "error" else st.warning)(text, icon="⚠️")
+            # מודלים לפעמים כותבים <br> בתוך הטקסט - מציגים כשורה חדשה
+            st.markdown(re.sub(r"<br\s*/?>", "  \n", m["text"] or ""))
         if m["role"] == "assistant":
             render_visuals(m.get("steps", []))
             render_steps(m.get("steps", []))
