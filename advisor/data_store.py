@@ -6,7 +6,22 @@ from pathlib import Path
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי"]
+WEEKDAYS = ["שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון"]   # לפי date.weekday(): 0=שני
 YEARS = {1: "א'", 2: "ב'", 3: "ג'", 4: "ד'"}
+
+
+def fmt_date(iso):
+    """'2027-07-14' -> 'יום רביעי, 14.7.2027'. תאריך בפורמט ישראלי, עם היום בשבוע."""
+    if not iso:
+        return None
+    from datetime import date
+    d = date.fromisoformat(iso)
+    return f"יום {WEEKDAYS[d.weekday()]}, {d.day}.{d.month}.{d.year}"
+
+
+def course_label(course):
+    """שם הקורס ואחריו הקוד בסוגריים: 'מסדי נתונים (61202)'."""
+    return f"{course.name} ({course.course_id})"
 
 
 def year_he(n):
@@ -67,8 +82,9 @@ class Section:
 
     def to_dict(self):
         return {"section_id": self.section_id, "kind": self.kind, "day": DAYS[self.day],
-                "time": f"{self.start:02d}:00-{self.end:02d}:00", "lecturer": self.lecturer,
-                "seats_left": self.seats_left}
+                "time": f"{self.start:02d}:00-{self.end:02d}:00",
+                "hours_he": f"{self.start:02d}:00 עד {self.end:02d}:00",
+                "lecturer": self.lecturer, "seats_left": self.seats_left}
 
 
 @dataclass
@@ -145,24 +161,31 @@ class Store:
             names = []
             for c in group:
                 need = course.min_grades.get(c)
-                label = f"{c} {self.courses[c].name}"
+                label = course_label(self.courses[c])
                 names.append(f"{label} (ציון {need} לפחות)" if need else label)
             parts.append(names[0] if len(names) == 1 else "(" + " או ".join(names) + ")")
         return " וגם ".join(parts) if parts else "אין"
 
     # ------------------------------------------------------------ זכאות
     def eligibility(self, student_id, course_id):
-        """מחזיר מילון עם סטטוס הזכאות של הסטודנטית לקורס, ומה חסר אם יש."""
+        """
+        מחזיר את סטטוס הזכאות של הסטודנטית לקורס.
+        status מתייחס לדרישות הקדם בלבד (eligible / missing_prereqs / already_passed / not_found).
+        can_register_now ו-reasons_cannot_register מאחדים את כל הסיבות: דרישות קדם, קורס שלא נפתח, וקורס מלא.
+        """
         course = self.courses.get(course_id)
         if course is None:
-            return {"course_id": course_id, "status": "not_found",
+            return {"course_id": course_id, "status": "not_found", "can_register_now": False,
+                    "reasons_cannot_register": [f"אין קורס עם הקוד {course_id}"],
                     "message": f"אין קורס עם הקוד {course_id}"}
         grades = self.grades(student_id)
-        base = {"course_id": course_id, "name": course.name, "credits": course.credits,
-                "category": course.category, "prereqs": self.prereq_text(course),
-                "offered_this_semester": course.offered}
+        base = {"course_id": course_id, "name": course.name, "label": course_label(course),
+                "credits": course.credits, "category": course.category,
+                "prereqs": self.prereq_text(course), "offered_this_semester": course.offered}
         if grades.get(course_id, 0) >= self.pass_grade:
-            return {**base, "status": "already_passed", "grade": grades[course_id]}
+            return {**base, "status": "already_passed", "grade": grades[course_id],
+                    "can_register_now": False,
+                    "reasons_cannot_register": [f"כבר עברה את הקורס (ציון {grades[course_id]})"]}
 
         missing = []
         for group in course.prereqs:
@@ -174,20 +197,28 @@ class Store:
                 if g is not None and g >= need:
                     ok = True
                     break
+                label = course_label(self.courses[c])
                 if g is None:
-                    reasons.append(f"{c} {self.courses[c].name}: לא נלמד")
+                    reasons.append(f"{label}: עוד לא נלמד")
                 elif g < self.pass_grade:
-                    reasons.append(f"{c} {self.courses[c].name}: נכשלה (ציון {g})")
+                    reasons.append(f"{label}: נכשלה (ציון {g})")
                 else:
-                    reasons.append(f"{c} {self.courses[c].name}: ציון {g}, נדרש {need}")
+                    reasons.append(f"{label}: ציון {g}, נדרש {need}")
             if not ok:
                 missing.append(" או ".join(reasons))
         status = "eligible" if not missing else "missing_prereqs"
         out = {**base, "status": status}
         if missing:
             out["missing"] = missing
+
+        blockers = [f"חסרה דרישת קדם: {m}" for m in missing]
         if not course.offered:
             out["note"] = "הקורס לא נפתח בסמסטר הזה"
+            blockers.append("הקורס לא נפתח בסמסטר הזה")
+        elif not self.has_open_seats(course_id):
+            blockers.append("הקורס מלא: אין מקום פנוי באף קבוצה")
+        out["can_register_now"] = not blockers
+        out["reasons_cannot_register"] = blockers
         return out
 
     def is_eligible(self, student_id, course_id):
@@ -250,7 +281,7 @@ class Store:
             unl = self.unlocks(c.course_id, student_id)
             return {"course_id": c.course_id, "name": c.name, "credits": c.credits, "group": group,
                     "core": group == "ליבה", "reason": reason,
-                    "unlocks": [f"{u} {self.courses[u].name}" for u in unl]}
+                    "unlocks": [course_label(self.courses[u]) for u in unl]}
 
         core, nxt, electives, blocked, full = [], [], [], [], []
         for c in self.courses.values():
@@ -262,7 +293,7 @@ class Store:
                 why = "; ".join(e.get("missing", [])) or ("הקורס לא נפתח בסמסטר הזה" if not c.offered else "")
                 blocked.append({"course_id": c.course_id, "name": c.name, "year": year_he(c.year),
                                 "reason": why or "אין זכאות",
-                                "blocks": [f"{u} {self.courses[u].name}" for u in self.unlocks(c.course_id, student_id)]})
+                                "blocks": [course_label(self.courses[u]) for u in self.unlocks(c.course_id, student_id)]})
                 continue
             if not eligible:
                 continue

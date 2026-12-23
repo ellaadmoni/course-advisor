@@ -9,7 +9,7 @@
 """
 from itertools import product
 
-from .data_store import DAYS
+from .data_store import DAYS, course_label, fmt_date
 
 MAX_SOLUTIONS = 5000          # תקרה לחיפוש, כדי שלא יימשך זמן רב
 W_DAYS, W_GAPS, W_EARLY = 10, 2, 1
@@ -92,9 +92,13 @@ def solve(store, course_ids, exclude_days=(), earliest=None, latest=None, max_op
             empty[cid] = removed or {"no_sections": True}
 
     if empty:
+        why = {"full": "קבוצות מלאות", "excluded_day": "קבוצות בימים שביקשת להימנע מהם",
+               "outside_hours": "קבוצות מחוץ לשעות שביקשת", "no_sections": "אין לקורס קבוצות לימוד"}
+        explanation = [f"{course_label(store.courses[c])}: אין קבוצה מתאימה. נפסלו: "
+                       + ", ".join(why[k] for k in r if k in why) for c, r in empty.items()]
         return {"status": "infeasible",
                 "reason": "לחלק מהקורסים אין אף קבוצה פנויה שעומדת באילוצים",
-                "courses_without_valid_sections": empty}
+                "courses_without_valid_sections": empty, "explanation": explanation}
 
     solutions = _search(domains)
     if not solutions:
@@ -179,4 +183,7 @@ def exam_warnings(store, course_ids):
     for c in course_ids:
         if c in store.exams:
             by_date.setdefault(store.exams[c], []).append(c)
-    return [{"date": d, "courses": cs} for d, cs in sorted(by_date.items()) if len(cs) > 1]
+    return [{"date": fmt_date(d), "courses": cs,
+             "message": f"⚠️ שני מבחנים באותו יום ({fmt_date(d)}): "
+                        + ", ".join(course_label(store.courses[c]) for c in cs)}
+            for d, cs in sorted(by_date.items()) if len(cs) > 1]

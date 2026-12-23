@@ -246,3 +246,38 @@ def test_year_four_retake_is_core(store):
     # S1013 בשנה ד' (הארכת לימודים): נכשלה בפרויקט הגמר, ולכן הוא ליבה כחזרה
     plan = {p["course_id"]: p for p in store.recommended_plan("S1013")["plan"]}
     assert plan["61301"]["core"] and "חזרה" in plan["61301"]["reason"]
+
+
+# ------------------------------------------------- כל הסיבות ופורמט תאריכים
+def test_full_course_cannot_register(store):
+    r = check_eligibility(ctx(store, "S1010"), ["61405"])["results"][0]
+    assert r["status"] == "eligible"                      # דרישות הקדם מתקיימות
+    assert r["can_register_now"] is False                 # אבל הקורס מלא
+    assert any("מלא" in x for x in r["reasons_cannot_register"])
+
+
+def test_all_reasons_are_listed(store):
+    # 61408 עבור S1001: חסרה דרישת קדם וגם הקורס לא נפתח - שתי סיבות
+    r = check_eligibility(ctx(store, "S1001"), ["61408"])["results"][0]
+    reasons = r["reasons_cannot_register"]
+    assert len(reasons) == 2
+    assert any("דרישת קדם" in x for x in reasons) and any("לא נפתח" in x for x in reasons)
+
+
+def test_eligible_and_open_can_register(store):
+    r = check_eligibility(ctx(store, "S1007"), ["61301"])["results"][0]
+    assert r["can_register_now"] is True and r["reasons_cannot_register"] == []
+
+
+def test_course_names_come_before_codes(store):
+    r = check_eligibility(ctx(store, "S1002"), ["61106"])["results"][0]
+    assert r["label"] == "תכנות מונחה עצמים (61106)"
+    assert r["missing"][0].startswith("מבוא לתכנות בפייתון (61102)")
+
+
+def test_israeli_date_format(store):
+    from advisor.data_store import fmt_date
+    assert fmt_date("2027-07-14") == "יום רביעי, 14.7.2027"
+    r = search_courses(ctx(store, "S1004"), query="מסדי נתונים")
+    assert r["courses"][0]["exam_date"] == "יום רביעי, 14.7.2027"
+    assert r["courses"][0]["sections"][0]["hours_he"].count("עד") == 1

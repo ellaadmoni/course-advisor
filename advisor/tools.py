@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from . import scheduler
-from .data_store import DAYS, Store, parse_year, year_he
+from .data_store import DAYS, Store, fmt_date, parse_year, year_he
 
 WRITE_TOOLS = {"save_registration"}   # כלים שמבצעים פעולה ודורשים אישור של המשתמשת
 
@@ -53,7 +53,7 @@ def _course_summary(store, c):
         "course_id": c.course_id, "name": c.name, "credits": c.credits, "year": year_he(c.year),
         "category": c.category, "track": c.track or None, "prereqs": store.prereq_text(c),
         "offered_this_semester": c.offered,
-        "exam_date": store.exams.get(c.course_id),
+        "exam_date": fmt_date(store.exams.get(c.course_id)),
         "sections": [s.to_dict() for s in store.sections.get(c.course_id, [])],
     }
 
