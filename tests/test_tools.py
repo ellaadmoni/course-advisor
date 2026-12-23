@@ -1,0 +1,248 @@
+"""
+טסטים לכלים ולפותר. התוצאות הצפויות נגזרות מהמפרט ומהמקרים שהוכנסו בכוונה ב-data/generate.py,
+ולא מהרצה של הקוד.  הרצה:  python -m pytest -q
+"""
+import csv
+import shutil
+from pathlib import Path
+
+import pytest
+
+from advisor import scheduler
+from advisor.data_store import DATA_DIR, Store
+from advisor.tools import TOOL_SCHEMAS, TOOLS, ToolContext, build_schedule, check_eligibility, \
+    run_tool, save_registration, search_courses
+
+
+@pytest.fixture(scope="module")
+def store():
+    return Store.load()
+
+
+@pytest.fixture
+def tmp_store(tmp_path):
+    """עותק של הנתונים בתיקייה זמנית, כדי שטסטי הכתיבה לא ישנו את data/."""
+    for f in DATA_DIR.iterdir():
+        if f.suffix in (".csv", ".json"):
+            shutil.copy(f, tmp_path / f.name)
+    return Store.load(tmp_path)
+
+
+def ctx(store, sid):
+    return ToolContext(store, sid)
+
+
+# ------------------------------------------------------------- מבנה
+def test_two_to_four_tools():
+    assert 2 <= len(TOOLS) <= 4
+    assert {s["function"]["name"] for s in TOOL_SCHEMAS} == set(TOOLS)
+
+
+def test_student_id_is_not_a_tool_argument():
+    # המודל לא יכול לבחור סטודנטית אחרת: אין student_id באף סכמה
+    for s in TOOL_SCHEMAS:
+        assert "student_id" not in s["function"]["parameters"].get("properties", {})
+
+
+def test_run_tool_never_raises(store):
+    c = ctx(store, "S1001")
+    assert "error" in run_tool(c, "no_such_tool", {})
+    assert "error" in run_tool(c, "build_schedule", {"bad_arg": 1})
+    assert "error" in run_tool(c, "build_schedule", "not a dict")
+
+
+# ----------------------------------------------------------- זכאות
+def test_min_grade_prereq(store):
+    # S1002 קיבלה 64 במבוא לתכנות, ו-61106 דורש 70
+    r = check_eligibility(ctx(store, "S1002"), ["61106"])["results"][0]
+    assert r["status"] == "missing_prereqs"
+    assert "64" in r["missing"][0] and "70" in r["missing"][0]
+
+
+def test_failed_prereq(store):
+    # S1003 נכשלה בחדו"א, ולכן אין לה זכאות למבוא לסטטיסטיקה
+    r = check_eligibility(ctx(store, "S1003"), ["61107"])["results"][0]
+    assert r["status"] == "missing_prereqs"
+
+
+def test_or_prereq(store):
+    # 61401 דורש 61202 וגם (61204 או 61107). S1012 עברה את כולם
+    r = check_eligibility(ctx(store, "S1012"), ["61401"])["results"][0]
+    assert r["status"] == "eligible"
+
+
+def test_unknown_course(store):
+    r = check_eligibility(ctx(store, "S1001"), ["99999"])["results"][0]
+    assert r["status"] == "not_found"
+
+
+def test_progress_report(store):
+    r = check_eligibility(ctx(store, "S1001"))
+    assert r["degree_progress"]["mandatory_completed"] == 5
+    codes = {c["course_id"] for c in r["eligible_courses_offered_this_semester"]}
+    assert "61106" in codes and "61101" not in codes      # 61101 כבר עבר
+
+
+# ------------------------------------------------------------- חיפוש
+def test_search_typo(store):
+    r = search_courses(ctx(store, "S1001"), query="מבני נתונים ואלגורתמים")
+    assert r["courses"][0]["course_id"] == "61201"
+
+
+def test_search_friday_only_course_excluded(store):
+    r = search_courses(ctx(store, "S1001"), category="בחירה כללית", exclude_days=["שישי"])
+    assert "61504" not in {c["course_id"] for c in r["courses"]}
+
+
+# ------------------------------------------------------------- פותר
+def test_options_are_valid(store):
+    r = build_schedule(ctx(store, "S1007"), ["61301", "61302", "61303"])
+    assert r["status"] == "ok" and 1 <= len(r["options"]) <= 3
+    for o in r["options"]:
+        ids = [s["section_id"] for s in o["sections"]]
+        assert scheduler.validate(store, "S1007", ids, 26) == []
+
+
+def test_options_are_ranked(store):
+    r = build_schedule(ctx(store, "S1007"), ["61301", "61302", "61303"])
+    scores = [o["score"] for o in r["options"]]
+    assert scores == sorted(scores)
+
+
+def test_always_conflicting_pair_keeps_core(store):
+    # ERP (חובה, ליבה בשנה ג') ו-BI (בחירה) נלמדים באותו זמן בכל הקבוצות: ERP נשאר, BI יוצא
+    r = build_schedule(ctx(store, "S1007"), ["61303", "61404"])
+    assert r["status"] == "ok_partial"
+    assert r["included"] == ["61303"]
+    assert r["not_included"][0]["course_id"] == "61404"
+
+
+def test_full_optional_course_is_listed(store):
+    # שני קורסי בחירה, אחד מהם מלא: מקבלים מערכת עם הפנוי, והמלא מופיע ב-not_included
+    r = build_schedule(ctx(store, "S1012"), ["61404", "61405"])
+    assert r["status"] == "ok_partial"
+    assert r["included"] == ["61404"] and r["not_included"][0]["course_id"] == "61405"
+
+
+def test_full_course(store):
+    r = build_schedule(ctx(store, "S1010"), ["61405"])
+    assert r["status"] == "infeasible"
+    assert "61405" in r["courses_without_valid_sections"]
+
+
+def test_full_section_is_skipped(store):
+    # ל-61402 יש קבוצה מלאה (01) וקבוצה פנויה (02)
+    r = build_schedule(ctx(store, "S1007"), ["61402"])
+    used = {s["section_id"] for o in r["options"] for s in o["sections"]}
+    assert "61402-01" not in used and "61402-02" in used
+
+
+def test_excluded_day(store):
+    r = build_schedule(ctx(store, "S1001"), ["61504"], exclude_days=["שישי"])
+    assert r["status"] == "infeasible"
+
+
+def test_credit_limit(store):
+    # S1006 מוגבלת ל-16 נ"ז
+    r = build_schedule(ctx(store, "S1006"), ["61201", "61202", "61203", "61204", "61206"])
+    assert r["status"] == "over_credit_limit"
+
+
+def test_not_eligible_blocks_schedule(store):
+    r = build_schedule(ctx(store, "S1002"), ["61106"])
+    assert r["status"] == "not_allowed"
+
+
+def test_not_offered_blocks_schedule(store):
+    r = build_schedule(ctx(store, "S1008"), ["61205"])
+    assert r["status"] == "not_allowed"
+
+
+def test_exam_same_day_warning(store):
+    r = build_schedule(ctx(store, "S1004"), ["61202", "61207"])
+    assert r["exam_warnings"] and set(r["exam_warnings"][0]["courses"]) == {"61202", "61207"}
+
+
+# ------------------------------------------------------------- כתיבה
+def test_save_valid_registration(tmp_store):
+    c = ctx(tmp_store, "S1007")
+    opt = build_schedule(c, ["61301", "61303"])["options"][0]
+    ids = [s["section_id"] for s in opt["sections"]]
+    r = save_registration(c, ids)
+    assert r["status"] == "saved"
+    rows = list(csv.DictReader(open(Path(tmp_store.data_dir) / "registrations.csv", encoding="utf-8")))
+    assert {x["section_id"] for x in rows} == set(ids)
+    # רישום כפול לאותו קורס נדחה
+    assert "error" in save_registration(c, ids)
+
+
+def test_save_rejects_conflict(tmp_store):
+    r = save_registration(ctx(tmp_store, "S1007"), ["61303-01", "61404-02"])
+    assert "error" in r and any("התנגשות" in v for v in r["violations"])
+
+
+def test_save_rejects_ineligible(tmp_store):
+    secs = [s.section_id for s in tmp_store.sections["61106"]][:1]
+    r = save_registration(ctx(tmp_store, "S1002"), secs)
+    assert "error" in r
+
+
+# ------------------------------------------------------------- ליבה ותוכנית
+def test_core_never_dropped(store):
+    # יעל, בלי שלישי ושישי: מבוא לסטטיסטיקה (ליבה) נשאר, קורסי שנה ב' יוצאים
+    plan = store.recommended_plan("S1002")["plan_course_ids_in_priority_order"]
+    r = build_schedule(ctx(store, "S1002"), plan, exclude_days=["שלישי", "שישי"])
+    assert r["status"] == "ok_partial"
+    assert {"61107", "61108"} <= set(r["included"])
+    for o in r["options"]:
+        assert {"61107", "61108"} <= {s["course_id"] for s in o["sections"]}
+
+
+def test_constraints_block_core(store):
+    # 61106 נלמד רק ביום ראשון: אי אפשר לבקש "בלי ראשון" בלי לוותר על ליבה
+    r = build_schedule(ctx(store, "S1001"), ["61106", "61107", "61108"], exclude_days=["ראשון"])
+    assert r["status"] == "constraints_block_core"
+    assert r["allowing_one_of_these_days_fixes_it"] == ["ראשון"]
+
+
+def test_plan_order_and_groups(store):
+    p = store.recommended_plan("S1002")
+    groups = [x["group"] for x in p["plan"]]
+    assert groups[:2] == ["ליבה", "ליבה"]                     # הליבה קודם
+    assert p["plan_credits"] <= p["target_credits"]
+    assert [b["course_id"] for b in p["blocked_mandatory"]] == ["61106"]
+
+
+def test_plan_skips_full_courses(store):
+    for sid in store.students:
+        assert "61405" not in store.recommended_plan(sid)["plan_course_ids_in_priority_order"]
+
+
+def test_plan_respects_credit_limit(store):
+    p = store.recommended_plan("S1006")      # עד 16 נ"ז
+    assert p["plan_credits"] <= 16
+
+
+def test_plan_prefers_track(store):
+    # S1007 בהתמחות ניתוח נתונים: הבחירה הראשונה בתוכנית היא מההתמחות שלה
+    el = [x for x in store.recommended_plan("S1007")["plan"] if x["group"] == "בחירה במערכות מידע"]
+    assert el and store.courses[el[0]["course_id"]].track == "ניתוח נתונים"
+
+
+# ---------------------------------------------------------- שנים וסמסטרים
+def test_years_shown_as_letters(store):
+    assert store.students["S1007"]["year_label"] == "שנה ג'"
+    assert store.students["S1013"]["year_label"] == "שנה ד'"
+    r = search_courses(ctx(store, "S1001"), year="ב'")
+    assert r["courses"] and all(c["year"] == "ב'" for c in r["courses"])
+
+
+def test_registration_is_for_next_semester(store):
+    s = store.students["S1007"]
+    assert s["current_semester"].startswith("סמסטר א'") and s["registering_for"].startswith("סמסטר ב'")
+
+
+def test_year_four_retake_is_core(store):
+    # S1013 בשנה ד' (הארכת לימודים): נכשלה בפרויקט הגמר, ולכן הוא ליבה כחזרה
+    plan = {p["course_id"]: p for p in store.recommended_plan("S1013")["plan"]}
+    assert plan["61301"]["core"] and "חזרה" in plan["61301"]["reason"]
