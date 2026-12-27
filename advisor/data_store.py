@@ -198,12 +198,13 @@ class Store:
                     ok = True
                     break
                 label = course_label(self.courses[c])
+                not_offered = "" if self.courses[c].offered else " (והוא לא נפתח בסמסטר הזה)"
                 if g is None:
-                    reasons.append(f"{label}: עוד לא נלמד")
+                    reasons.append(f"{label}: עוד לא נלמד{not_offered}")
                 elif g < self.pass_grade:
-                    reasons.append(f"{label}: נכשלה (ציון {g})")
+                    reasons.append(f"{label}: נכשלה (ציון {g}){not_offered}")
                 else:
-                    reasons.append(f"{label}: ציון {g}, נדרש {need}")
+                    reasons.append(f"{label}: ציון {g}, נדרש {need}{not_offered}")
             if not ok:
                 missing.append(" או ".join(reasons))
         status = "eligible" if not missing else "missing_prereqs"
@@ -217,9 +218,38 @@ class Store:
             blockers.append("הקורס לא נפתח בסמסטר הזה")
         elif not self.has_open_seats(course_id):
             blockers.append("הקורס מלא: אין מקום פנוי באף קבוצה")
+        if course_id in self.registered_courses(student_id):
+            out["already_registered"] = True
+            blockers.append("כבר קיימת לך טיוטת רישום לקורס הזה (בלשונית \"הרישומים שלי\")")
         out["can_register_now"] = not blockers
         out["reasons_cannot_register"] = blockers
+        nn = self.not_needed_reason(student_id, course_id)
+        if nn:
+            out["not_needed_for_degree"] = nn
         return out
+
+    def registered_courses(self, student_id):
+        """קורסים שיש לסטודנטית עליהם טיוטת רישום שמורה."""
+        path = self.data_dir / "registrations.csv"
+        if not path.exists():
+            return set()
+        with open(path, encoding="utf-8") as f:
+            return {r["course_id"] for r in csv.DictReader(f) if r.get("student_id") == student_id}
+
+    def not_needed_reason(self, student_id, course_id):
+        """קורס בחירה שהסטודנטית כבר לא צריכה, כי השלימה את דרישת הבחירה שלו. None אם הוא נדרש."""
+        c = self.courses.get(course_id)
+        if c is None or c.category == "חובה":
+            return None
+        need = self.degree["elective_requirements"].get(c.category)
+        if need is None:
+            return None
+        passed = self.passed(student_id)
+        have = sum(self.courses[x].credits for x in passed if self.courses[x].category == c.category)
+        if have >= need:
+            return (f"כבר השלמת את דרישת {c.category} ({have} מתוך {need} נ\"ז), "
+                    "ולכן הקורס הזה לא נדרש לתואר. אפשר לקחת אותו בכל זאת, כהעשרה.")
+        return None
 
     def is_eligible(self, student_id, course_id):
         return self.eligibility(student_id, course_id)["status"] == "eligible"
@@ -339,7 +369,15 @@ class Store:
             else:
                 alternatives.append(it)
         alternatives += full
+        blocked_ids = {b["course_id"] for b in blocked}
+        not_offered = [{"course_id": c, "name": self.courses[c].name, "year": year_he(self.courses[c].year),
+                        "blocks": [course_label(self.courses[u]) for u in self.unlocks(c, student_id)]}
+                       for c in self.degree["mandatory"]
+                       if c not in passed and c not in blocked_ids and not self.courses[c].offered]
+        done_electives = [cat for cat, e in progress["electives"].items() if e["remaining"] <= 0]
         return {"target_credits": target, "max_credits": st["max_credits"], "track": track,
                 "plan": plan, "plan_credits": credits,
                 "plan_course_ids_in_priority_order": [p["course_id"] for p in plan],
-                "alternatives": alternatives, "blocked_mandatory": blocked}
+                "alternatives": alternatives, "blocked_mandatory": blocked,
+                "mandatory_not_offered_this_semester": not_offered,
+                "elective_requirements_completed": done_electives}
