@@ -9,6 +9,7 @@
 """
 import json
 import os
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -28,14 +29,32 @@ class LLMError(Exception):
 
 CANCEL_ANSWER = "בסדר, הרישום לא בוצע. אפשר לבחור אפשרות אחרת או להמשיך לשאול."
 
+log = logging.getLogger("course_advisor")
 THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+# טעויות עברית ששני המודלים חוזרים עליהן גם כשה-prompt אוסר אותן (סבב QA 3)
+HEBREW_FIXES = [
+    (re.compile(r"לא אפשר(?![\u0590-\u05FF])"), "אי אפשר"),
+    (re.compile(r"\s+[—–]\s+"), ", "),
+    # "12:00-15:00" מתהפך בתצוגה מימין לשמאל, ולכן כותבים "12:00 עד 15:00"
+    (re.compile(r"(\d{1,2}:\d{2})\s*[-–‑]\s*(\d{1,2}:\d{2})"), r"\1 עד \2"),
+    # המונח הקבוע הוא "שעות חלון" (QA3, R20 ו-R25)
+    (re.compile(r"שעות פער"), "שעות חלון"),
+    (re.compile(r"ללא פערים|בלי פערים"), "בלי שעות חלון"),
+    (re.compile(r"פער של (\d+) שעות"), r"\1 שעות חלון"),
+    # שמות שדות ומונחים באנגלית שדלפו מהכלים (QA3, R14)
+    (re.compile(r"(?:\s+עם)?\s*\(?\b[a-z]+(?:_[a-z]+)+\s*=\s*(?:true|false|\d+)\b\)?"), ""),
+    (re.compile(r"(?:ה-)?section IDs?", re.IGNORECASE), "קודי הקבוצות"),
+]
 
 
 def clean_content(text):
-    """מנקה את טקסט ה'חשיבה' שחלק מהמודלים (למשל Qwen) מחזירים בתוך <think>...</think>."""
+    """מנקה את טקסט ה'חשיבה' (<think>...</think>, למשל ב-Qwen) ומתקן טעויות עברית קבועות."""
     if not text:
         return text
-    return THINK_RE.sub("", text).strip()
+    text = THINK_RE.sub("", text).strip()
+    for pattern, fix in HEBREW_FIXES:
+        text = pattern.sub(fix, text)
+    return text
 
 
 # ------------------------------------------------------------- חיבור למודל
@@ -52,9 +71,10 @@ def make_chat_fn(model_name, api_key=None):
                     timeout=AGENT_SETTINGS["request_timeout"], max_retries=0)
 
     def chat(messages, tools):
-        bad_tool_calls = 0
+        # שני מונים נפרדים: ניסיונות על 429 (עומס) לא "אוכלים" את הניסיונות על 400 (קריאת כלי שבורה), ולהפך
+        rate_limited, bad_tool_calls = 0, 0
         temperature = AGENT_SETTINGS["temperature"]
-        for attempt in range(AGENT_SETTINGS["max_retries"] + 1):
+        while True:
             try:
                 resp = client.chat.completions.create(
                     model=cfg["model"], messages=messages, tools=tools, tool_choice="auto",
@@ -65,18 +85,22 @@ def make_chat_fn(model_name, api_key=None):
                                         "arguments": tc.function.arguments}
                                        for tc in (msg.tool_calls or [])]}
             except RateLimitError as e:
-                if attempt == AGENT_SETTINGS["max_retries"]:
+                log.warning("Groq 429 (%s, ניסיון %d): %s", cfg["model"], rate_limited + 1, _error_detail(e))
+                if rate_limited == AGENT_SETTINGS["max_retries"]:
                     raise RateLimited(str(e)) from e
                 # מגבלת הדקה של Groq (8K טוקנים) מתאפסת רק אחרי דקה, ולכן ממתינים מספיק זמן
-                wait = AGENT_SETTINGS.get("retry_waits", [5, 20, 40])[min(attempt, 2)]
+                waits = AGENT_SETTINGS.get("retry_waits", [5, 20, 40])
+                wait = waits[min(rate_limited, len(waits) - 1)]
                 retry_after = getattr(getattr(e, "response", None), "headers", {}).get("retry-after")
                 if retry_after:
                     try:
                         wait = min(float(retry_after) + 1, 60)
                     except ValueError:
                         pass
+                rate_limited += 1
                 time.sleep(wait)
             except APIStatusError as e:
+                log.warning("Groq %s (%s): %s", e.status_code, cfg["model"], _error_detail(e))
                 # 400 אצל Groq מגיע לרוב כשהמודל ייצר קריאת כלי לא תקינה (tool_use_failed).
                 # זו תקלה רגעית של המודל, ולכן מנסים שוב עד פעמיים.
                 if e.status_code == 400 and bad_tool_calls < 2:
@@ -94,9 +118,19 @@ def make_chat_fn(model_name, api_key=None):
                     raise LLMError("מפתח ה-API לא תקין או שאין לו הרשאה. בדקי את הקובץ .env.") from e
                 raise LLMError(f"הספק החזיר שגיאה {e.status_code}") from e
             except APIConnectionError as e:
+                log.warning("אין חיבור לספק (%s): %s", cfg["model"], e)
                 raise LLMError("אין חיבור לספק המודל") from e
-        raise LLMError("המודל לא הצליח להחזיר תשובה תקינה. נסי שוב.")
     return chat
+
+
+def _error_detail(e):
+    """הטקסט המקורי של השגיאה מ-Groq (למשל tool_use_failed או rate_limit_exceeded), ללוג בטרמינל."""
+    body = getattr(e, "body", None)
+    if isinstance(body, dict):
+        err = body.get("error", body)
+        if isinstance(err, dict):
+            return f"{err.get('code') or err.get('type')}: {str(err.get('message', ''))[:300]}"
+    return str(e)[:300]
 
 
 # ---------------------------------------------------------------- מצב שיחה

@@ -111,11 +111,19 @@ def test_options_are_ranked(store):
 
 
 def test_always_conflicting_pair_keeps_core(store):
-    # ERP (חובה, ליבה בשנה ג') ו-BI (בחירה) נלמדים באותו זמן בכל הקבוצות: ERP נשאר, BI יוצא
+    # ERP (חובה, ליבה בשנה ג') ו-BI (בחירה) נלמדים באותו זמן בכל הקבוצות: ERP נשאר, BI יוצא,
+    # ושאר הליבה (61301, 61302) נוספת גם כשהקורסים שביקשה מתנגשים ביניהם (QA3, R19)
     r = build_schedule(ctx(store, "S1007"), ["61303", "61404"])
     assert r["status"] == "ok_partial"
-    assert r["included"] == ["61303"]
+    assert sorted(r["included"]) == ["61301", "61302", "61303"]
     assert r["not_included"][0]["course_id"] == "61404"
+    assert "מערכות ERP (61303)" in r["not_included"][0]["reason"]
+
+
+def test_core_not_added_when_requested_course_cannot_fit_alone(store):
+    # אנגלית נלמדת רק בשישי: בלי שישי אין לה מקום, ואז מציגים רק את הבעיה ולא מוסיפים ליבה (R03)
+    r = build_schedule(ctx(store, "S1001"), ["61504"], exclude_days=["שישי"])
+    assert "added_core" not in r
 
 
 def test_full_optional_course_is_listed(store):

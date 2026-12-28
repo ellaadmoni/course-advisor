@@ -183,7 +183,7 @@ def collect_alerts(steps):
             plan = r.get("recommended_plan") or {}
             for bl in plan.get("blocked_mandatory", []):
                 blocks = f" (חוסם: {', '.join(bl['blocks'])})" if bl.get("blocks") else ""
-                add("warning", f"קורס חובה שאי אפשר לקחת עכשיו: **{bl['name']} ({bl['course_id']})** – {bl['reason']}{blocks}")
+                add("error", f"קורס חובה שאי אפשר לקחת עכשיו: **{bl['name']} ({bl['course_id']})** – {bl['reason']}{blocks}")
             for no in plan.get("mandatory_not_offered_this_semester", []):
                 blocks = f" (חוסם: {', '.join(no['blocks'])})" if no.get("blocks") else ""
                 add("warning", f"קורס חובה שלא נפתח בסמסטר הזה: **{no['name']} ({no['course_id']})**{blocks}")
@@ -248,7 +248,7 @@ def render_visuals(steps):
                  if s["tool"] == "check_eligibility" and "results" in s["result"]), None)
     if elig:
         status_he = {"eligible": "✅ זכאית", "missing_prereqs": "❌ חסרות דרישות קדם",
-                     "already_passed": "✔️ כבר עברה", "not_found": "⚠️ לא נמצא"}
+                     "already_passed": "✔️ כבר עברת", "not_found": "⚠️ לא נמצא"}
         st.dataframe(pd.DataFrame([{
             "קורס": r.get("name", ""), "קוד": r["course_id"],
             "דרישות קדם": status_he.get(r["status"], r["status"]),
@@ -392,6 +392,9 @@ with tab_chat:
                 else:
                     rows.append({"קבוצה": sec_id, "קורס": "לא נמצא"})
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+            codes = {store.find_section(x).course_id for x in p["args"].get("section_ids", []) if store.find_section(x)}
+            st.markdown(f"**סך הכול: {len(codes)} קורסים, {sum(store.courses[c].credits for c in codes)} נקודות זכות.** "
+                        "שום דבר לא נשמר לפני האישור.")
             c1, c2 = st.columns(2)
             if c1.button("✅ אשר רישום", type="primary", width="stretch"):
                 run_agent(agent.resolve_pending, True)

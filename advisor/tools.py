@@ -13,6 +13,15 @@ import difflib
 from dataclasses import dataclass
 from datetime import datetime
 
+
+def _now_israel():
+    """השעה בישראל. בענן (Streamlit Cloud) השעון של השרת הוא UTC, ולכן טיוטה נשמרה שעתיים "אחורה" (QA3, R22)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Asia/Jerusalem")).replace(tzinfo=None)
+    except Exception:          # ב-Windows בלי חבילת tzdata: השעון המקומי של המחשב, שהוא כבר שעון ישראל
+        return datetime.now()
+
 from . import scheduler
 from .data_store import DAYS, Store, course_label, fmt_date, parse_year, year_he
 
@@ -180,8 +189,9 @@ def build_schedule(ctx, course_ids, exclude_days=None, earliest_start=None, late
 
     # קורסי ליבה שהסטודנטית יכולה לקחת ולא ביקשה - נוספים, כי אותם לא דוחים
     added_core = []
-    # מוסיפים ליבה רק כשהקורסים שביקשה מסתדרים בעצמם. אחרת הבעיה בהם, ומציגים אותה לבד.
-    if add_core and scheduler.solve(store, course_ids, excl, earliest, latest, 1)["status"] == "ok":
+    # מוסיפים ליבה רק כשכל קורס שביקשה נכנס לבד עם האילוצים שלה (למשל לא קורס שנלמד רק בשישי כשביקשה בלי שישי).
+    # התנגשות בין הקורסים שביקשה לא עוצרת את הליבה: הפותר משאיר את הליבה ומוציא את הקורס המתנגש.
+    if add_core and all(_feasible(store, [c], excl, earliest, latest) for c in course_ids):
         for c in store.courses.values():
             cid = c.course_id
             if cid in course_ids or not store.is_core(sid, cid):
@@ -337,8 +347,9 @@ def save_registration(ctx, section_ids):
         return {"error": "הרישום לא נשמר", "violations": violations}
     path = store.data_dir / "registrations.csv"
 
-    reg_id = "R" + datetime.now().strftime("%Y%m%d%H%M%S")
-    now = datetime.now().isoformat(timespec="seconds")
+    stamp = _now_israel()
+    reg_id = "R" + stamp.strftime("%Y%m%d%H%M%S")
+    now = stamp.isoformat(timespec="seconds")
     new_file = not path.exists()
     with open(path, "a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -378,7 +389,8 @@ def for_model(name, result):
         r["student"] = {k: r["student"].get(k) for k in ("name", "year_label", "max_credits", "track")}
         r["degree_progress"] = {
             "credits_completed": prog["credits_completed"],
-            "mandatory": f"{prog['mandatory_completed']} מתוך {prog['mandatory_total']} הושלמו",
+            "mandatory": (f"הושלמו {prog['mandatory_completed']} מתוך {prog['mandatory_total']} קורסי חובה, "
+                          f"נשארו {prog['mandatory_total'] - prog['mandatory_completed']}"),
             "mandatory_remaining": [f"{m['name']} ({m['course_id']}), שנה {m['year']}"
                                     + ("" if m["offered_this_semester"] else ", לא נפתח בסמסטר הזה")
                                     for m in prog["mandatory_remaining"]],
