@@ -87,3 +87,63 @@ def test_think_text_is_removed():
     # מודלים כמו Qwen מחזירים "חשיבה" בתוך <think>. היא לא אמורה להגיע לסטודנטית
     assert agent.clean_content("<think>בודק קורסים...</think>\nהנה המערכת") == "הנה המערכת"
     assert agent.clean_content(None) is None
+
+
+def test_cancel_gives_fixed_answer_without_calling_model(ctx):
+    chat = scripted(call("save_registration", {"section_ids": ["61303-01"]}))  # אין תשובה נוספת בתסריט
+    conv = Conversation(system="sys")
+    ask(conv, ctx, chat, "תרשום אותי")
+    r = resolve_pending(conv, ctx, chat, approved=False)
+    assert r["status"] == "done"
+    assert r["answer"] == agent.CANCEL_ANSWER
+    assert "error" in conv.steps[-1]["result"]
+
+
+def test_old_tool_results_are_not_resent(ctx):
+    chat = scripted(call("search_courses", {"query": "ERP"}), final("ERP הוא 61303"),
+                    call("search_courses", {"query": "אבטחת מידע"}), final("61302"))
+    conv = Conversation(system="sys")
+    ask(conv, ctx, chat, "מה הקוד של ERP?")
+    ask(conv, ctx, chat, "ושל אבטחת מידע?")
+    msgs = conv.api_messages()
+    tool_msgs = [m for m in msgs if m["role"] == "tool"]
+    assert len(tool_msgs) == 1                        # רק תוצאת הכלי של התור הנוכחי
+    assert any(m["role"] == "assistant" and m.get("content") == "ERP הוא 61303" for m in msgs)
+    assert all("tool_calls" not in m for m in msgs[:3])  # בתורות קודמים אין קריאות כלים
+
+
+def test_history_is_capped():
+    conv = Conversation(system="sys")
+    for i in range(10):
+        conv.messages += [{"role": "user", "content": f"q{i}"}, {"role": "assistant", "content": f"a{i}"}]
+    conv.turn_start = len(conv.messages)
+    users = [m for m in conv.api_messages() if m["role"] == "user"]
+    assert len(users) == agent.AGENT_SETTINGS["history_turns"]
+    assert users[-1]["content"] == "q9"
+
+
+def test_approve_gives_fixed_answer(ctx):
+    chat = scripted(call("save_registration", {"section_ids": ["61303-01"]}))   # אין עוד בקשה למודל
+    conv = Conversation(system="sys")
+    ask(conv, ctx, chat, "תרשום אותי")
+    r = resolve_pending(conv, ctx, chat, approved=True)
+    assert r["status"] == "done" and "נשמרה" in r["answer"]
+
+
+def test_duplicate_registration_caught_before_approval(ctx):
+    # R22: אם כבר יש טיוטה, לא מציגים תיבת אישור בכלל
+    from advisor.tools import save_registration
+    save_registration(ctx, ["61303-01"])
+    chat = scripted(call("save_registration", {"section_ids": ["61303-01"]}), final("כבר רשומה"))
+    conv = Conversation(system="sys")
+    r = ask(conv, ctx, chat, "תרשום אותי ל-ERP")
+    assert r["status"] == "done" and conv.pending is None
+    assert "violations" in conv.steps[-1]["result"]
+
+
+def test_tool_results_sent_to_model_are_compact(ctx):
+    chat = scripted(call("check_eligibility", {}), final("הנה"))
+    conv = Conversation(system="sys")
+    ask(conv, ctx, chat, "מה נשאר לי?")
+    sent = [m for m in conv.messages if m["role"] == "tool"][0]["content"]
+    assert len(sent) < len(json.dumps(conv.steps[0]["result"], ensure_ascii=False))

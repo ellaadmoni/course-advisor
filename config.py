@@ -6,7 +6,7 @@
 
 חשוב: השכבות החינמיות ושמות המודלים משתנים. לפני ההרצה בודקים בעמוד המודלים וה-Rate limits
 של הספק, ורושמים בדוח את תאריך הבדיקה.
-  Groq:        https://console.groq.com/docs/models   (נבדק: 23.12.2026)
+  Groq:        https://console.groq.com/docs/models   (נבדק: 25.12.2026)
                https://console.groq.com/docs/deprecations
                llama-3.3-70b-versatile הושבת ב-16.8.2026 (החזיר 404 בבדיקות שלנו), והוחלף ב-Qwen.
   OpenRouter:  https://openrouter.ai/models?q=free     (לבחור מודל :free שתומך ב-tools)
@@ -36,5 +36,7 @@ AGENT_SETTINGS = {
     "temperature": 0.0,      # עקביות חשובה יותר מיצירתיות
     "max_steps": 12,         # מקסימום קריאות למודל בתור אחד של שיחה
     "max_retries": 3,        # ניסיונות חוזרים בשגיאת 429
+    "retry_waits": [5, 20, 40],  # שניות המתנה לפני כל ניסיון חוזר (מגבלת הדקה של Groq מתאפסת אחרי דקה)
     "request_timeout": 60,
+    "history_turns": 6,      # כמה תורות קודמים נשלחים למודל (רק שאלה ותשובה, בלי תוצאות הכלים)
 }
