@@ -6,7 +6,7 @@ import csv
 import html
 import os
 import re
-from datetime import date
+from datetime import date, datetime
 
 import pandas as pd
 import streamlit as st
@@ -24,6 +24,9 @@ st.markdown("""
 <style>
 .stApp, [data-testid="stSidebar"], [data-testid="stChatMessage"], .stMarkdown, .stAlert,
 [data-testid="stExpander"], .stTabs, .stButton, .stSelectbox, .stRadio { direction: rtl; text-align: right; }
+[data-testid="stMain"], [data-testid="stHeading"], [data-testid="stHeadingWithActionElements"],
+[data-testid="stMarkdownContainer"], [data-testid="stCaptionContainer"], [data-testid="stMetric"],
+h1, h2, h3, h4, h5, p, li { direction: rtl; text-align: right; }
 [data-testid="stChatInput"] textarea { direction: rtl; text-align: right; }
 code, pre { direction: ltr; text-align: left; }
 table.tt { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 0.85rem; }
@@ -98,6 +101,34 @@ ctx = ToolContext(store, st.session_state.student_id)
 
 
 # -------------------------------------------------------------- רכיבי תצוגה
+SECTION_RE = re.compile(r"(?<![\d\u2066])(\d{5}-\d{2})(?!\d)")
+
+
+def ltr(text):
+    """עוטף קוד כמו 61202-11 כך שלא יתהפך בתוך טקסט בעברית (היה מוצג 11-61202)."""
+    return f"\u2066{text}\u2069"
+
+
+def fix_bidi(text):
+    return SECTION_RE.sub(lambda m: ltr(m.group(1)), text or "")
+
+
+def he_datetime(iso):
+    try:
+        d = datetime.fromisoformat(iso)
+        return f"{d.day}.{d.month}.{d.year}, {d:%H:%M}"   # בלי %-d, שלא עובד ב-Windows
+    except (TypeError, ValueError):
+        return iso
+
+
+def sections_for_display(section_ids):
+    out = []
+    for sec_id in section_ids:
+        sec = store.find_section(sec_id)
+        if sec:
+            out.append({"course_id": sec.course_id, "course_name": store.courses[sec.course_id].name,
+                        **sec.to_dict()})
+    return out
 def timetable_html(sections):
     used_days = sorted({DAYS.index(s["day"]) for s in sections} | set(range(5)))
     start = min(8, *(int(s["time"][:2]) for s in sections))
@@ -119,8 +150,8 @@ def timetable_html(sections):
                 covered.update((d, h + k) for k in range(1, span))
                 cells.append(
                     f"<td rowspan='{span}'><div class='cls' style='background:{colors[s['course_id']]}'>"
-                    f"<b>{html.escape(s['course_name'])}</b><br>{s['kind']} · {s['section_id']}<br>"
-                    f"<small>{html.escape(s['lecturer'])} · {s['time']}</small></div></td>")
+                    f"<b>{html.escape(s['course_name'])}</b><br>{s['kind']} · {ltr(s['section_id'])}<br>"
+                    f"<small>{html.escape(s['lecturer'])} · {s.get('hours_he', s['time'])}</small></div></td>")
             else:
                 cells.append("<td></td>")
         rows.append("<tr>" + "".join(cells) + "</tr>")
@@ -129,11 +160,12 @@ def timetable_html(sections):
 
 def collect_alerts(steps):
     """אזהרות מתוך תוצאות הכלים, כדי להציג אותן בבירור מעל התשובה ולא לקבור אותן בטקסט.
-    מחזיר רשימה של (רמה, טקסט). רמה: error / warning."""
+    מחזיר רשימה של (רמה, טקסט). רמה: error / warning / info."""
     alerts, seen = [], set()
 
     def add(level, text):
-        if text not in seen:
+        text = (text or "").lstrip("⚠️ ").strip()      # האייקון כבר מוצג בתיבה
+        if text and text not in seen:
             seen.add(text)
             alerts.append((level, text))
 
@@ -146,6 +178,17 @@ def collect_alerts(steps):
                 if e.get("can_register_now") is False:
                     add("error", f"**{e.get('label', e['course_id'])}** – אי אפשר להירשם: "
                                  + "; ".join(e.get("reasons_cannot_register", [])))
+                if e.get("not_needed_for_degree"):
+                    add("warning", f"**{e.get('label', e['course_id'])}** – {e['not_needed_for_degree']}")
+            plan = r.get("recommended_plan") or {}
+            for bl in plan.get("blocked_mandatory", []):
+                blocks = f" (חוסם: {', '.join(bl['blocks'])})" if bl.get("blocks") else ""
+                add("warning", f"קורס חובה שאי אפשר לקחת עכשיו: **{bl['name']} ({bl['course_id']})** – {bl['reason']}{blocks}")
+            for no in plan.get("mandatory_not_offered_this_semester", []):
+                blocks = f" (חוסם: {', '.join(no['blocks'])})" if no.get("blocks") else ""
+                add("warning", f"קורס חובה שלא נפתח בסמסטר הזה: **{no['name']} ({no['course_id']})**{blocks}")
+            if r.get("existing_registration_drafts"):
+                add("info", "כבר יש לך טיוטת רישום ל: " + ", ".join(r["existing_registration_drafts"]))
         if s["tool"] == "build_schedule":
             status = r.get("status")
             if status == "not_allowed":
@@ -153,7 +196,7 @@ def collect_alerts(steps):
                     reasons = pr.get("reasons_cannot_register") or [pr.get("message", "")]
                     add("error", f"**{pr.get('label', pr.get('course_id'))}** – " + "; ".join(reasons))
             elif status == "over_credit_limit":
-                add("error", r.get("message", "חריגה ממגבלת נקודות הזכות"))
+                add("error", r.get("message", "חריגה מהמגבלה האישית של נקודות הזכות"))
             elif status == "constraints_block_core":
                 fix = r.get("allowing_one_of_these_days_fixes_it") or []
                 extra = f" שחרור של אחד הימים האלה פותר את זה: {', '.join(fix)}." if fix else ""
@@ -165,8 +208,16 @@ def collect_alerts(steps):
                 add("error", "אין מערכת אפשרית. " + " | ".join(lines))
             for x in r.get("not_included", []):
                 add("warning", f"**{x['name']} ({x['course_id']})** לא נכנס למערכת: {x['reason']}")
+            for nn in r.get("not_needed", []):
+                add("warning", f"**{nn['course']}** – {nn['reason']}")
+            if r.get("core_not_added_credit_limit"):
+                add("warning", "קורסי ליבה שלא נכנסו בגלל המגבלה האישית שלך: " + ", ".join(r["core_not_added_credit_limit"]))
             for w in r.get("exam_warnings", []):
                 add("warning", w.get("message") or f"שני מבחנים באותו יום ({w['date']})")
+            if r.get("added_core_message"):
+                add("info", r["added_core_message"])
+        if s["tool"] == "save_registration" and r.get("violations"):
+            add("error", "הרישום לא בוצע: " + "; ".join(r["violations"]))
     return alerts
 
 
@@ -179,11 +230,8 @@ def render_visuals(steps):
             "קורס": p["name"], "קוד": p["course_id"], "נ\"ז": p["credits"], "קבוצה": p["group"],
             "למה": p["reason"], "פותח קורסים": len(p["unlocks"])} for p in plan["plan"]]),
             hide_index=True, width="stretch")
-        if plan["blocked_mandatory"]:
-            st.info("קורסי חובה שאי אפשר לקחת עכשיו: " + "; ".join(
-                f"{b['name']} ({b['course_id']}): {b['reason']}" for b in plan["blocked_mandatory"]))
     sched = next((s["result"] for s in reversed(steps)
-                  if s["tool"] == "build_schedule" and s["result"].get("status") in ("ok", "ok_partial")), None)
+                  if s["tool"] == "build_schedule" and s["result"].get("options")), None)
     if sched:
         tabs = st.tabs([f"אפשרות {o['option']}" for o in sched["options"]])
         for tab, o in zip(tabs, sched["options"]):
@@ -275,11 +323,15 @@ def show_message(m):
         else:
             if m["role"] == "assistant":
                 for level, text in collect_alerts(m.get("steps", [])):
-                    (st.error if level == "error" else st.warning)(text, icon="⚠️")
+                    if level == "info":
+                        st.info(fix_bidi(text), icon="ℹ️")
+                    else:
+                        (st.error if level == "error" else st.warning)(fix_bidi(text), icon="⚠️")
+                # קודם המערכת והטבלאות, ואחריהן ההסבר: כך רואים את התמונה המלאה במבט אחד
+                render_visuals(m.get("steps", []))
             # מודלים לפעמים כותבים <br> בתוך הטקסט - מציגים כשורה חדשה
-            st.markdown(re.sub(r"<br\s*/?>", "  \n", m["text"] or ""))
-        if m["role"] == "assistant":
-            render_visuals(m.get("steps", []))
+            st.markdown(fix_bidi(re.sub(r"<br\s*/?>", "  \n", m["text"] or "")))
+        if m["role"] == "assistant" and not m.get("error"):
             render_steps(m.get("steps", []))
 
 
@@ -288,7 +340,7 @@ def run_agent(fn, *args):
     conv = st.session_state.conv
     try:
         chat = agent.make_chat_fn(model_name, api_key_for(model_name))
-        with st.spinner("היועץ בודק..."):
+        with st.spinner("היועץ בודק... (כשהספק עמוס זה יכול לקחת עד דקה)"):
             result = fn(conv, ctx, chat, *args)
     except agent.RateLimited:
         st.session_state.display.append({"role": "assistant", "error": True, "text":
@@ -335,8 +387,8 @@ with tab_chat:
             for sec_id in p["args"].get("section_ids", []):
                 s = store.find_section(sec_id)
                 if s:
-                    rows.append({"קבוצה": sec_id, "קורס": store.courses[s.course_id].name, "סוג": s.kind,
-                                 "יום": DAYS[s.day], "שעות": f"{s.start:02d}:00-{s.end:02d}:00"})
+                    rows.append({"קבוצה": ltr(sec_id), "קורס": store.courses[s.course_id].name, "סוג": s.kind,
+                                 "יום": DAYS[s.day], "שעות": f"{s.start:02d}:00 עד {s.end:02d}:00"})
                 else:
                     rows.append({"קבוצה": sec_id, "קורס": "לא נמצא"})
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
@@ -364,10 +416,19 @@ with tab_regs:
     if not regs:
         st.info("עדיין אין טיוטות רישום. בקשי מהיועץ לבנות מערכת ולרשום אותך.")
     else:
+        by_reg = {}
+        for r in regs:
+            by_reg.setdefault(r["registration_id"], []).append(r)
+        for reg_id, rows in by_reg.items():
+            secs = sections_for_display([r["section_id"] for r in rows])
+            credits = sum(store.courses[c].credits for c in {r["course_id"] for r in rows})
+            st.markdown(f"**טיוטה {ltr(reg_id)}** · נשמרה ב-{he_datetime(rows[0]['created_at'])} · "
+                        f"{len({r['course_id'] for r in rows})} קורסים, {credits} נקודות זכות")
+            if secs:
+                st.markdown(timetable_html(secs), unsafe_allow_html=True)
+            st.divider()
         df = pd.DataFrame(regs)
         df["קורס"] = df["course_id"].map(lambda c: store.courses[c].name)
-        st.dataframe(df.rename(columns={"registration_id": "מס' רישום", "course_id": "קוד",
-                                        "section_id": "קבוצה", "created_at": "נוצר"})
-                     [["מס' רישום", "קוד", "קורס", "קבוצה", "נוצר"]], hide_index=True, width="stretch")
+        df["נוצר"] = df["created_at"].map(he_datetime)
         st.download_button("⬇️ הורדה כ-CSV", df.to_csv(index=False).encode("utf-8-sig"),
                            "registrations.csv", "text/csv")
