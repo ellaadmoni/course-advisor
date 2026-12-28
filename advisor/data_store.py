@@ -185,7 +185,7 @@ class Store:
         if grades.get(course_id, 0) >= self.pass_grade:
             return {**base, "status": "already_passed", "grade": grades[course_id],
                     "can_register_now": False,
-                    "reasons_cannot_register": [f"כבר עברה את הקורס (ציון {grades[course_id]})"]}
+                    "reasons_cannot_register": [f"כבר עברת את הקורס (ציון {grades[course_id]}). לשיפור ציון או לרישום חוזר פונים למזכירות"]}
 
         missing = []
         for group in course.prereqs:
@@ -220,7 +220,8 @@ class Store:
             blockers.append("הקורס מלא: אין מקום פנוי באף קבוצה")
         if course_id in self.registered_courses(student_id):
             out["already_registered"] = True
-            blockers.append("כבר קיימת לך טיוטת רישום לקורס הזה (בלשונית \"הרישומים שלי\")")
+            blockers.append("כבר קיימת לך טיוטת רישום לקורס הזה. היא כבר שמורה ואין צורך לאשר אותה שוב "
+                            "(אפשר לראות אותה בלשונית \"הרישומים שלי\")")
         out["can_register_now"] = not blockers
         out["reasons_cannot_register"] = blockers
         nn = self.not_needed_reason(student_id, course_id)

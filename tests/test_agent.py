@@ -89,6 +89,12 @@ def test_think_text_is_removed():
     assert agent.clean_content(None) is None
 
 
+def test_clean_content_fixes_common_hebrew_mistakes():
+    assert agent.clean_content("לא אפשר להירשם — כבר עברת") == "אי אפשר להירשם, כבר עברת"
+    assert agent.clean_content("זה לא אפשרי") == "זה לא אפשרי"
+    assert agent.clean_content("יום שני 12:00-15:00") == "יום שני 12:00 עד 15:00"
+
+
 def test_cancel_gives_fixed_answer_without_calling_model(ctx):
     chat = scripted(call("save_registration", {"section_ids": ["61303-01"]}))  # אין תשובה נוספת בתסריט
     conv = Conversation(system="sys")
@@ -147,3 +153,30 @@ def test_tool_results_sent_to_model_are_compact(ctx):
     ask(conv, ctx, chat, "מה נשאר לי?")
     sent = [m for m in conv.messages if m["role"] == "tool"][0]["content"]
     assert len(sent) < len(json.dumps(conv.steps[0]["result"], ensure_ascii=False))
+
+
+def _api_error(cls, code):
+    httpx = pytest.importorskip("httpx")
+    body = {"error": {"code": "test", "message": "boom"}}
+    resp = httpx.Response(code, request=httpx.Request("POST", "https://example.test"), json=body)
+    return cls("boom", response=resp, body=body)
+
+
+def test_429_and_400_retries_are_counted_separately(monkeypatch):
+    # QA3 R07: שתי שגיאות 400 ואז שתי שגיאות 429 לא אמורות לגמור את הניסיונות (פעם היה מונה אחד משותף)
+    openai = pytest.importorskip("openai")
+    from types import SimpleNamespace
+    errors = [_api_error(openai.APIStatusError, 400), _api_error(openai.APIStatusError, 400),
+              _api_error(openai.RateLimitError, 429), _api_error(openai.RateLimitError, 429)]
+    ok = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="תשובה", tool_calls=None))])
+
+    def create(**kw):
+        if errors:
+            raise errors.pop(0)
+        return ok
+
+    fake = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(openai, "OpenAI", lambda **kw: fake)
+    monkeypatch.setattr(agent.time, "sleep", lambda s: None)
+    chat = agent.make_chat_fn(next(iter(agent.MODELS)), api_key="test-key")
+    assert chat([], [])["content"] == "תשובה"
