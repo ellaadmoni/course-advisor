@@ -10,7 +10,7 @@ import pytest
 
 from advisor import scheduler
 from advisor.data_store import DATA_DIR, Store
-from advisor.tools import TOOL_SCHEMAS, TOOLS, ToolContext, build_schedule, check_eligibility, \
+from advisor.tools import TOOL_SCHEMAS, TOOLS, ToolContext, build_schedule, check_eligibility, for_model, registration_problems, \
     run_tool, save_registration, search_courses
 
 
@@ -79,8 +79,9 @@ def test_unknown_course(store):
 def test_progress_report(store):
     r = check_eligibility(ctx(store, "S1001"))
     assert r["degree_progress"]["mandatory_completed"] == 5
-    codes = {c["course_id"] for c in r["eligible_courses_offered_this_semester"]}
+    codes = r["recommended_plan"]["plan_course_ids_in_priority_order"]
     assert "61106" in codes and "61101" not in codes      # 61101 כבר עבר
+    assert "eligible_courses_offered_this_semester" not in r   # הרשימה הכפולה הוסרה (413)
 
 
 # ------------------------------------------------------------- חיפוש
@@ -281,3 +282,88 @@ def test_israeli_date_format(store):
     r = search_courses(ctx(store, "S1004"), query="מסדי נתונים")
     assert r["courses"][0]["exam_date"] == "יום רביעי, 14.7.2027"
     assert r["courses"][0]["sections"][0]["hours_he"].count("עד") == 1
+
+
+def test_search_puts_closest_match_first(store):
+    r = search_courses(ToolContext(store, "S1004"), query="כריית תונים")
+    assert r["courses"][0]["course_id"] == "61401"
+
+
+# ------------------------------------------------- תיקונים אחרי סבב QA 2
+def test_core_over_limit_suggests_defer(store):
+    # R16: אור (S1006) מבקשת 5 קורסי ליבה, 19 נ"ז מול מגבלה אישית של 16
+    r = build_schedule(ctx(store, "S1006"), ["61201", "61202", "61203", "61204", "61206"])
+    assert r["status"] == "over_credit_limit"
+    assert r["suggested_defer"] and r["options"]                 # הצעה מה לדחות + מערכת בלעדיו
+    assert r["total_credits"] <= 16
+    assert "המגבלה האישית שלך" in r["message"]
+
+
+def test_core_courses_are_added(store):
+    # R20: הדר מבקשת רק למידת מכונה, וקורסי הליבה שלה נוספים
+    r = build_schedule(ctx(store, "S1007"), ["61402"])
+    assert r["status"] == "ok"
+    assert {"61301", "61302", "61303"} <= {s["course_id"] for s in r["options"][0]["sections"]}
+    assert len(r["added_core"]) == 3
+
+
+def test_add_core_can_be_turned_off(store):
+    r = build_schedule(ctx(store, "S1007"), ["61402"], add_core=False)
+    assert {s["course_id"] for s in r["options"][0]["sections"]} == {"61402"}
+
+
+def test_clash_names_the_course(store):
+    # R19: הסיבה אומרת עם איזה קורס יש התנגשות
+    r = build_schedule(ctx(store, "S1007"), ["61303", "61404"])
+    assert "מערכות ERP (61303)" in r["not_included"][0]["reason"]
+
+
+def test_not_needed_elective_warns_but_builds(store):
+    # ליה (S1009) השלימה את הבחירה: ענן ו-DevOps לא נדרש, אבל אפשר לבנות
+    r = build_schedule(ctx(store, "S1009"), ["61406"])
+    assert r["options"] and r["not_needed"][0]["course"].startswith("ענן")
+    e = check_eligibility(ctx(store, "S1009"), ["61406"])["results"][0]
+    assert "לא נדרש לתואר" in e["not_needed_for_degree"]
+
+
+def test_conflicting_alternative_is_removed(store):
+    # R25: בינה עסקית מתנגשת תמיד עם ERP, ולכן היא לא מוצעת כחלופה להדר
+    plan = check_eligibility(ctx(store, "S1007"))["recommended_plan"]
+    assert "61404" not in [a["course_id"] for a in plan["alternatives"]]
+
+
+def test_mandatory_not_offered_is_listed(store):
+    # R01: מערכות הפעלה ורשתות לא נפתח, ונועה צריכה לדעת את זה
+    plan = check_eligibility(ctx(store, "S1001"))["recommended_plan"]
+    assert "61205" in [x["course_id"] for x in plan["mandatory_not_offered_this_semester"]]
+
+
+def test_prereq_not_offered_is_mentioned(store):
+    # R26: דרישת הקדם שנכשלה בה גם לא נפתחת בסמסטר
+    e = check_eligibility(ctx(store, "S1008"), ["61302"])["results"][0]
+    assert "לא נפתח" in e["reasons_cannot_register"][0]
+
+
+def test_registration_problems_before_approval(tmp_store):
+    c = ctx(tmp_store, "S1007")
+    assert registration_problems(c, ["61303-01"]) == []
+    assert save_registration(c, ["61303-01"])["status"] == "saved"
+    probs = registration_problems(c, ["61303-01"])               # R22: רישום כפול נתפס לפני התיבה
+    assert probs and "כבר קיימת" in probs[0]
+    e = check_eligibility(c, ["61303"])["results"][0]           # R23: והזכאות מזכירה את הטיוטה
+    assert e["can_register_now"] is False and e.get("already_registered")
+
+
+def test_model_gets_compact_output(store):
+    full = check_eligibility(ctx(store, "S1002"))
+    small = for_model("check_eligibility", full)
+    import json as _j
+    assert len(_j.dumps(small, ensure_ascii=False)) < 0.7 * len(_j.dumps(full, ensure_ascii=False))
+    r = build_schedule(ctx(store, "S1007"), ["61402"])
+    assert isinstance(for_model("build_schedule", r)["options"][0]["sections"][0], str)
+
+
+def test_null_arguments_are_ignored(store):
+    # R01: מודל ששולח course_ids=null לא מקבל שגיאה
+    r = run_tool(ctx(store, "S1001"), "check_eligibility", {"course_ids": None})
+    assert "recommended_plan" in r
