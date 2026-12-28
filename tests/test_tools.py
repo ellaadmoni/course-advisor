@@ -375,3 +375,33 @@ def test_null_arguments_are_ignored(store):
     # R01: מודל ששולח course_ids=null לא מקבל שגיאה
     r = run_tool(ctx(store, "S1001"), "check_eligibility", {"course_ids": None})
     assert "recommended_plan" in r
+
+
+def test_day_names_in_many_forms():
+    # QA4 R07: המודל שלח שם יום בצורה שלא הייתה ברשימה הסגורה, ו-Groq דחה את הקריאה
+    from advisor.tools import _parse_days
+    assert _parse_days(["שלישי", "שישי"]) == {2, 5}
+    assert _parse_days(["יום שלישי", "ימי שישי"]) == {2, 5}
+    assert _parse_days(["ג'", "יום ו׳"]) == {2, 5}
+    assert _parse_days(["Tuesday", "fri"]) == {2, 5}
+    assert _parse_days(["שלישי ושישי"]) == {2, 5}
+    assert _parse_days("שלישי, שישי") == {2, 5}
+    with pytest.raises(ValueError):
+        _parse_days(["שבת"])
+
+
+def test_day_parameters_have_no_closed_list():
+    from advisor.tools import TOOL_SCHEMAS
+    for t in TOOL_SCHEMAS:
+        days = t["function"]["parameters"]["properties"].get("exclude_days")
+        if days:
+            assert "enum" not in days["items"]
+
+
+def test_model_sees_options_shown_and_credits(store):
+    from advisor.tools import for_model
+    r = build_schedule(ctx(store, "S1007"), ["61301", "61302", "61303"])
+    m = for_model("build_schedule", r)
+    assert "total_valid_schedules" not in m
+    assert m["options_shown"] == len(r["options"])
+    assert m["credits_by_course"]["פרויקט גמר במערכות מידע (61301)"] == store.courses["61301"].credits

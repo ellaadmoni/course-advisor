@@ -173,8 +173,6 @@ def collect_alerts(steps):
         r = s["result"] or {}
         if s["tool"] == "check_eligibility":
             for e in r.get("results", []):
-                if e.get("status") == "already_passed":
-                    continue
                 if e.get("can_register_now") is False:
                     add("error", f"**{e.get('label', e['course_id'])}** – אי אפשר להירשם: "
                                  + "; ".join(e.get("reasons_cannot_register", [])))
@@ -194,7 +192,8 @@ def collect_alerts(steps):
             if status == "not_allowed":
                 for pr in r.get("problems", []):
                     reasons = pr.get("reasons_cannot_register") or [pr.get("message", "")]
-                    add("error", f"**{pr.get('label', pr.get('course_id'))}** – " + "; ".join(reasons))
+                    # אותו נוסח כמו ב-check_eligibility, כדי שאותה סיבה לא תוצג פעמיים (QA4, Y1)
+                    add("error", f"**{pr.get('label', pr.get('course_id'))}** – אי אפשר להירשם: " + "; ".join(reasons))
             elif status == "over_credit_limit":
                 add("error", r.get("message", "חריגה מהמגבלה האישית של נקודות הזכות"))
             elif status == "constraints_block_core":
@@ -316,17 +315,21 @@ def render_steps(steps):
             st.json({"ארגומנטים": s["args"], "תוצאה": s["result"]}, expanded=False)
 
 
+def render_alerts(steps):
+    for level, text in collect_alerts(steps):
+        if level == "info":
+            st.info(fix_bidi(text), icon="ℹ️")
+        else:
+            (st.error if level == "error" else st.warning)(fix_bidi(text), icon="⚠️")
+
+
 def show_message(m):
     with st.chat_message(m["role"], avatar="🎓" if m["role"] == "assistant" else "🙂"):
         if m.get("error"):
             st.error(m["text"])
         else:
             if m["role"] == "assistant":
-                for level, text in collect_alerts(m.get("steps", [])):
-                    if level == "info":
-                        st.info(fix_bidi(text), icon="ℹ️")
-                    else:
-                        (st.error if level == "error" else st.warning)(fix_bidi(text), icon="⚠️")
+                render_alerts(m.get("steps", []))
                 # קודם המערכת והטבלאות, ואחריהן ההסבר: כך רואים את התמונה המלאה במבט אחד
                 render_visuals(m.get("steps", []))
             # מודלים לפעמים כותבים <br> בתוך הטקסט - מציגים כשורה חדשה
@@ -383,6 +386,8 @@ with tab_chat:
         p = conv.pending
         with st.container(border=True):
             st.markdown("### ✋ נדרש אישור לפני רישום")
+            # האזהרות של התור הזה (מבחנים באותו יום, ליבה שנוספה...) מוצגות כבר עכשיו, לפני האישור (QA4)
+            render_alerts([s for s in conv.steps if s["tool"] != "save_registration"])
             rows = []
             for sec_id in p["args"].get("section_ids", []):
                 s = store.find_section(sec_id)
@@ -391,7 +396,12 @@ with tab_chat:
                                  "יום": DAYS[s.day], "שעות": f"{s.start:02d}:00 עד {s.end:02d}:00"})
                 else:
                     rows.append({"קבוצה": sec_id, "קורס": "לא נמצא"})
-            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+            # מערכת ציורית לפי ימים ושעות, כמו בשיחה ובלשונית "הרישומים שלי" (QA4). הטבלה המפורטת מקופלת מתחת.
+            secs = sections_for_display(p["args"].get("section_ids", []))
+            if secs:
+                st.markdown(timetable_html(secs), unsafe_allow_html=True)
+            with st.expander("פירוט לפי קבוצות"):
+                st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
             codes = {store.find_section(x).course_id for x in p["args"].get("section_ids", []) if store.find_section(x)}
             st.markdown(f"**סך הכול: {len(codes)} קורסים, {sum(store.courses[c].credits for c in codes)} נקודות זכות.** "
                         "שום דבר לא נשמר לפני האישור.")

@@ -44,6 +44,16 @@ HEBREW_FIXES = [
     # שמות שדות ומונחים באנגלית שדלפו מהכלים (QA3, R14)
     (re.compile(r"(?:\s+עם)?\s*\(?\b[a-z]+(?:_[a-z]+)+\s*=\s*(?:true|false|\d+)\b\)?"), ""),
     (re.compile(r"(?:ה-)?section IDs?", re.IGNORECASE), "קודי הקבוצות"),
+    (re.compile(r"\s*\((?:[a-z_]+)\s*\"[^\"]*\"\)"), ""),               # (group "ליבה")
+    # פנייה בזכר שהמודל חוזר עליה (QA4, R22 ו-Y1)
+    (re.compile(r"(?<![\u0590-\u05FF])פנה(?= ל)"), "פני"),
+    # "ל‑יזמות" עם מקף שלא נשבר (U+2011) בין אות שימוש למילה בעברית
+    (re.compile(r"(?<![\u0590-\u05FF])([לבמהוכש])\u2011(?=[\u0590-\u05FF])"), r"\1"),
+    # הסבר על הממשק שהמודל מוסיף, למשל "(המערכת תציג לך אפשרות לאשר/לבטל)": התיבה כבר שם (QA4)
+    (re.compile(r"\s*\([^()]*(?:לאשר|אשר)\s*/\s*(?:לבטל|בטל)[^()]*\)\.?"), ""),
+    # שורה שמתחילה ב-⚠️ היא העתקה של אזהרה שכבר מוצגת בתיבה צבעונית
+    (re.compile(r"(?m)^[ \t]*⚠️?[^\n]*\n?"), ""),
+    (re.compile(r"\n{3,}"), "\n\n"),
 ]
 
 
@@ -70,14 +80,15 @@ def make_chat_fn(model_name, api_key=None):
     client = OpenAI(base_url=prov["base_url"], api_key=key,
                     timeout=AGENT_SETTINGS["request_timeout"], max_retries=0)
 
-    def chat(messages, tools):
+    def chat(messages, tools, force_tools=False):
         # שני מונים נפרדים: ניסיונות על 429 (עומס) לא "אוכלים" את הניסיונות על 400 (קריאת כלי שבורה), ולהפך
         rate_limited, bad_tool_calls = 0, 0
         temperature = AGENT_SETTINGS["temperature"]
         while True:
             try:
                 resp = client.chat.completions.create(
-                    model=cfg["model"], messages=messages, tools=tools, tool_choice="auto",
+                    model=cfg["model"], messages=messages, tools=tools,
+                    tool_choice="required" if force_tools else "auto",
                     temperature=temperature)
                 msg = resp.choices[0].message
                 return {"content": clean_content(msg.content),
@@ -129,7 +140,10 @@ def _error_detail(e):
     if isinstance(body, dict):
         err = body.get("error", body)
         if isinstance(err, dict):
-            return f"{err.get('code') or err.get('type')}: {str(err.get('message', ''))[:300]}"
+            detail = f"{err.get('code') or err.get('type')}: {str(err.get('message', ''))[:300]}"
+            if err.get("failed_generation"):            # מה המודל ניסה לשלוח בפועל (QA4, R07)
+                detail += f" | failed_generation: {str(err['failed_generation'])[:300]}"
+            return detail
     return str(e)[:300]
 
 
@@ -189,6 +203,12 @@ def _loop(conv, ctx, chat):
     for _ in range(AGENT_SETTINGS["max_steps"]):
         conv.requests += 1
         reply = chat(conv.api_messages(), TOOL_SCHEMAS)
+        if not reply["tool_calls"] and not conv.steps and _mentions_course(_last_user_text(conv), ctx.store):
+            # הזכירה קורס, והמודל ענה בלי שום כלי (בדרך כלל שאלת הבהרה מיותרת, QA4 R19/R36): עוד ניסיון אחד עם חובת כלי
+            forced = _force_tools(chat, conv)
+            if forced and forced["tool_calls"]:
+                conv.requests += 1
+                reply = forced
         calls = reply["tool_calls"]
         conv.messages.append({
             "role": "assistant", "content": reply["content"] or "",
@@ -222,6 +242,34 @@ def _loop(conv, ctx, chat):
             return {"status": "needs_approval", "pending": pending}
     return {"status": "max_steps",
             "answer": "לא הצלחתי להשלים את הבקשה בכמות הצעדים המותרת. נסי לנסח אותה בצורה ממוקדת יותר."}
+
+
+def _last_user_text(conv):
+    return next((m["content"] for m in reversed(conv.messages) if m["role"] == "user"), "") or ""
+
+
+def _mentions_course(text, store):
+    """האם בהודעה יש קוד קורס או שם של קורס (גם חלקי: "ERP", "DevOps", "למידת מכונה")."""
+    if re.search(r"(?<!\d)6\d{4}(?!\d)", text):
+        return True
+    t = text.lower()
+    for c in store.courses.values():
+        name = c.name.lower()
+        if name in t:
+            return True
+        words = [w for w in re.split(r"[\s\-–,()]+", name) if len(w) >= 2 and w != "ו"]
+        if any(re.fullmatch(r"[a-z]+", w) and re.search(rf"(?<![a-z]){w}(?![a-z])", t) for w in words):
+            return True
+        if len(words) >= 2 and " ".join(words[:2]) in t:
+            return True
+    return False
+
+
+def _force_tools(chat, conv):
+    try:
+        return chat(conv.api_messages(), TOOL_SCHEMAS, force_tools=True)
+    except (TypeError, LLMError):      # פונקציה בלי האפשרות הזו, או ספק שלא תומך: נשארים עם התשובה הראשונה
+        return None
 
 
 def ask(conv, ctx, chat, user_text):

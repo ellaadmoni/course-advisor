@@ -9,6 +9,7 @@
 גם אם מישהו ינסה לשכנע אותו בפרומפט.
 """
 import csv
+import re
 import difflib
 from dataclasses import dataclass
 from datetime import datetime
@@ -35,17 +36,41 @@ class ToolContext:
 
 
 # ---------------------------------------------------------------- עזרים
+DAY_LETTERS = {"א": 0, "ב": 1, "ג": 2, "ד": 3, "ה": 4, "ו": 5}
+DAY_ENGLISH = {"sunday": 0, "sun": 0, "monday": 1, "mon": 1, "tuesday": 2, "tue": 2, "tues": 2,
+               "wednesday": 3, "wed": 3, "thursday": 4, "thu": 4, "thurs": 4, "friday": 5, "fri": 5}
+
+
+def _day_index(token):
+    """שם יום בכל צורה סבירה ("שלישי", "יום שלישי", "ימי שלישי", "ג'", "Tuesday") -> 0..5, או None."""
+    t = token.strip().lower().replace("׳", "'").replace("״", '"').strip("'\" .")
+    t = re.sub(r"^(?:ב?ימי|ב?יום)\s+", "", t).strip("'\" ")
+    if t in DAYS:
+        return DAYS.index(t)
+    if t in DAY_LETTERS:
+        return DAY_LETTERS[t]
+    if t in DAY_ENGLISH:
+        return DAY_ENGLISH[t]
+    if t.startswith("ו") and len(t) > 1:            # "ושישי" מתוך "שלישי ושישי"
+        return _day_index(t[1:])
+    return None
+
+
 def _parse_days(days):
+    if isinstance(days, str):
+        days = [days]
     out = set()
     for d in days or []:
         if isinstance(d, int) and 0 <= d <= 5:
             out.add(d)
         elif isinstance(d, str):
-            name = d.strip().replace("יום ", "")
-            if name in DAYS:
-                out.add(DAYS.index(name))
-            else:
-                raise ValueError(f"יום לא מוכר: {d}. ימים אפשריים: {', '.join(DAYS)}")
+            # גם כמה ימים במחרוזת אחת: "שלישי, שישי" / "שלישי ושישי"
+            parts = [p for p in re.split(r"\s*(?:,|/|\band\b)\s*|\s+(?=ו[\u0590-\u05FF]{2,})", d.strip()) if p.strip()]
+            for part in parts:
+                i = _day_index(part)
+                if i is None:
+                    raise ValueError(f"יום לא מוכר: {d}. ימים אפשריים: {', '.join(DAYS)}")
+                out.add(i)
     return out
 
 
@@ -267,6 +292,9 @@ def build_schedule(ctx, course_ids, exclude_days=None, earliest_start=None, late
                              "earliest_start": earliest, "latest_end": latest}
     if result.get("options"):
         result["exam_warnings"] = scheduler.exam_warnings(store, result.get("included", ids))
+        # נ"ז לכל קורס, כדי שהמודל לא ינחש (QA4: כתב 3 נ"ז לפרויקט גמר במקום 4)
+        result["credits_by_course"] = {course_label(store.courses[c]): store.courses[c].credits
+                                       for c in result.get("included", ids) if c in store.courses}
     return result
 
 
@@ -409,6 +437,10 @@ def for_model(name, result):
                              "gap_hours": o["gap_hours"], "early_starts": o["early_starts"],
                              "sections": [f"{x['course_name']} ({x['course_id']}): " + _sec_line(x)
                                           for x in o["sections"]]} for o in r["options"]]
+        if r.get("options"):
+            r["options_shown"] = len(r["options"])
+        # למודל: כמה מערכות מוצגות, ולא כמה קיימות בכלל (QA4: כתב "ארבע אפשרויות" כשהוצגו 3)
+        r.pop("total_valid_schedules", None)
         if r.get("exam_warnings"):
             r["exam_warnings"] = [w.get("message") for w in r["exam_warnings"]]
         if r.get("problems"):
@@ -426,7 +458,7 @@ TOOLS = {
     "save_registration": save_registration,
 }
 
-DAY_ENUM = DAYS
+DAY_DESCRIPTION = "Hebrew day names: ראשון, שני, שלישי, רביעי, חמישי, שישי"
 
 TOOL_SCHEMAS = [
     {"type": "function", "function": {
@@ -437,8 +469,8 @@ TOOL_SCHEMAS = [
             "query": {"type": ["string", "null"], "description": "Course name (or part of it) or 5-digit course code"},
             "year": {"type": ["string", "null"], "description": "Recommended study year: א' / ב' / ג'"},
             "category": {"type": ["string", "null"], "description": "חובה / בחירה במערכות מידע / בחירה כללית"},
-            "exclude_days": {"type": ["array", "null"], "items": {"type": "string", "enum": DAY_ENUM},
-                             "description": "Hide courses whose lectures are only on these days"},
+            "exclude_days": {"type": ["array", "null"], "items": {"type": "string"},
+                             "description": "Hide courses whose lectures are only on these days. " + DAY_DESCRIPTION},
             "only_with_open_seats": {"type": ["boolean", "null"]},
         }},
     }},
@@ -459,7 +491,8 @@ TOOL_SCHEMAS = [
                        "not_allowed, infeasible. Also added_core, not_needed.",
         "parameters": {"type": "object", "required": ["course_ids"], "properties": {
             "course_ids": {"type": "array", "items": {"type": "string"}},
-            "exclude_days": {"type": ["array", "null"], "items": {"type": "string", "enum": DAY_ENUM}},
+            # בלי enum: Groq דוחה קריאה שלא תואמת רשימה סגורה עוד לפני הקוד שלנו (QA4, R07). הקוד מבין כל צורה.
+            "exclude_days": {"type": ["array", "null"], "items": {"type": "string"}, "description": DAY_DESCRIPTION},
             "earliest_start": {"type": ["integer", "null"], "description": "Earliest hour, e.g. 10 for 10:00"},
             "latest_end": {"type": ["integer", "null"], "description": "Latest hour, e.g. 16 for 16:00"},
             "max_options": {"type": ["integer", "null"], "minimum": 1, "maximum": 3},
