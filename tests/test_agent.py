@@ -93,6 +93,9 @@ def test_clean_content_fixes_common_hebrew_mistakes():
     assert agent.clean_content("לא אפשר להירשם — כבר עברת") == "אי אפשר להירשם, כבר עברת"
     assert agent.clean_content("זה לא אפשרי") == "זה לא אפשרי"
     assert agent.clean_content("יום שני 12:00-15:00") == "יום שני 12:00 עד 15:00"
+    assert agent.clean_content("האם תרצי שנרשום? (המערכת תציג לך אפשרות לאשר/לבטל).") == "האם תרצי שנרשום?"
+    assert agent.clean_content('כל קורסי הליבה (group "ליבה") נוספו') == "כל קורסי הליבה נוספו"
+    assert agent.clean_content("המערכת מוכנה.\n⚠️ יש שני מבחנים באותו יום.\nהאם לרשום?") == "המערכת מוכנה.\nהאם לרשום?"
 
 
 def test_cancel_gives_fixed_answer_without_calling_model(ctx):
@@ -180,3 +183,46 @@ def test_429_and_400_retries_are_counted_separately(monkeypatch):
     monkeypatch.setattr(agent.time, "sleep", lambda s: None)
     chat = agent.make_chat_fn(next(iter(agent.MODELS)), api_key="test-key")
     assert chat([], [])["content"] == "תשובה"
+
+
+def test_masculine_secretary_and_hyphen_fixed():
+    assert agent.clean_content("אם תרצי לשנות משהו, פנה למזכירות.") == "אם תרצי לשנות משהו, פני למזכירות."
+    assert agent.clean_content("אי אפשר להירשם ל\u2011יזמות וחדשנות") == "אי אפשר להירשם ליזמות וחדשנות"
+
+
+def test_mentions_course(ctx):
+    assert agent._mentions_course("אני רוצה ללמוד גם ERP וגם בינה עסקית, תבנה לי מערכת", ctx.store)
+    assert agent._mentions_course("תבנה לי מערכת עם ענן ו-DevOps", ctx.store)
+    assert agent._mentions_course("אפשר 61202?", ctx.store)
+    assert not agent._mentions_course("תבנה לי מערכת", ctx.store)
+    assert not agent._mentions_course("תציע לי מה לקחת בסמסטר הבא", ctx.store)
+
+
+def test_clarifying_question_with_course_name_is_retried_with_tools(ctx):
+    # QA4 R19/R36: המודל שאל "איזה קורסים?" למרות שהיא כתבה שם קורס -> עוד ניסיון עם חובת כלי
+    seen = []
+
+    def chat(messages, tools, force_tools=False):
+        seen.append(force_tools)
+        if len(seen) == 1:
+            return final("איזה קורסים ספציפיים את רוצה?")
+        if len(seen) == 2:
+            return call("search_courses", {"query": "ERP"})
+        return final("מצאתי את מערכות ERP (61303)")
+
+    conv = agent.Conversation(system="s")
+    r = agent.ask(conv, ctx, chat, "אני רוצה ERP, תבנה לי מערכת")
+    assert seen[:2] == [False, True]
+    assert r["answer"] == "מצאתי את מערכות ERP (61303)"
+
+
+def test_vague_request_keeps_clarifying_question(ctx):
+    calls = []
+
+    def chat(messages, tools, force_tools=False):
+        calls.append(force_tools)
+        return final("אילו קורסים תרצי?")
+
+    conv = agent.Conversation(system="s")
+    assert agent.ask(conv, ctx, chat, "תבנה לי מערכת")["answer"] == "אילו קורסים תרצי?"
+    assert calls == [False]
