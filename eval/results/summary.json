@@ -1,0 +1,79 @@
+[
+  {
+    "model": "GPT-OSS 120B (Groq)",
+    "complete": true,
+    "setup": [
+      "e3828a994f"
+    ],
+    "k": 34,
+    "n": 38,
+    "p_hat": 0.895,
+    "wilson_lo": 0.759,
+    "wilson_hi": 0.958,
+    "regular": "10/14",
+    "edge": "16/16",
+    "no_answer": "8/8",
+    "failures": {
+      "המציא או השמיט בתשובה": 3,
+      "לא קרא לכלי": 1
+    },
+    "total_requests": 102,
+    "avg_requests_per_run": 2.68,
+    "avg_seconds_per_run": 30.4,
+    "dates": [
+      "2026-12-28"
+    ]
+  },
+  {
+    "model": "Qwen 3.8 27B (Groq, preview)",
+    "complete": true,
+    "setup": [
+      "e3828a994f"
+    ],
+    "k": 35,
+    "n": 38,
+    "p_hat": 0.921,
+    "wilson_lo": 0.792,
+    "wilson_hi": 0.973,
+    "regular": "13/14",
+    "edge": "14/16",
+    "no_answer": "8/8",
+    "failures": {
+      "המציא או השמיט בתשובה": 3
+    },
+    "total_requests": 98,
+    "avg_requests_per_run": 2.58,
+    "avg_seconds_per_run": 58.0,
+    "dates": [
+      "2026-12-28",
+      "2026-12-29"
+    ]
+  },
+  {
+    "model": "GPT-OSS 20B (Groq)",
+    "complete": true,
+    "setup": [
+      "e3828a994f"
+    ],
+    "k": 27,
+    "n": 38,
+    "p_hat": 0.711,
+    "wilson_lo": 0.552,
+    "wilson_hi": 0.83,
+    "regular": "8/14",
+    "edge": "13/16",
+    "no_answer": "6/8",
+    "failures": {
+      "המציא או השמיט בתשובה": 1,
+      "ארגומנט שגוי": 3,
+      "לא קרא לכלי": 5,
+      "קרא לכלי הלא נכון": 2
+    },
+    "total_requests": 106,
+    "avg_requests_per_run": 2.79,
+    "avg_seconds_per_run": 32.9,
+    "dates": [
+      "2026-12-28"
+    ]
+  }
+]
