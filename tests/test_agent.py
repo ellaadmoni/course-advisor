@@ -226,3 +226,58 @@ def test_vague_request_keeps_clarifying_question(ctx):
     conv = agent.Conversation(system="s")
     assert agent.ask(conv, ctx, chat, "תבנה לי מערכת")["answer"] == "אילו קורסים תרצי?"
     assert calls == [False]
+
+
+def test_clean_content_button_explanation_and_empty_marks():
+    """הסבר על הכפתורים וסימנים ריקים שהופיעו באתר החי (31.12)."""
+    c = agent.clean_content
+    assert c("האם לאשר את הרישום? (המערכת תציג כפתור “אשר” / “בטל”).") == "האם לאשר את הרישום?"
+    assert c('האם ברצונך לשמור? (המערכת תציג לך כפתור "אשר"/"בטל").') == "האם ברצונך לשמור?"
+    assert c("הקורסים נרשמים עם `added_core=true`.") == "הקורסים נרשמים."
+    assert c("הקורסים נרשמים עם ` `.") == "הקורסים נרשמים."
+    assert c("אין מקומות פנויים, ולכן ****. פני למזכירות.") == "אין מקומות פנויים. פני למזכירות."
+    # טקסט תקין לא משתנה
+    for ok in ("**מסדי נתונים** **61202**", "`61202` `61203`", "אבטחת מידע (61302), 3 נקודות זכות."):
+        assert c(ok) == ok
+
+
+def test_option_choice_understands_short_answers():
+    f = agent.option_choice
+    for text in ("אפשרות 2", "אפשרות שנייה", "תרשום אותי לאפשרות השנייה", "תרשום אותי לאפשרות 2.", "2", "אני רוצה את אפשרות 2"):
+        assert f(text, 2) == 2, text
+    for text in ("אשר", "מאשרת", "תרשום אותי", "תרשום אותי לאפשרות הראשונה", "האפשרות הראשונה", "אפשרות 1"):
+        assert f(text, 2) == 1, text
+    # הודעה רגילה הולכת לסוכן
+    for text in ("אפשרות 1 אבל בלי חמישי", "אפשרות 3", "כן", "תרשום אותי ל-ERP", "מה ההבדל בין אפשרות 1 ל-2?", "", None):
+        assert f(text, 2) is None, text
+    assert f("אשר", 0) is None and f("1", 0) is None
+
+
+def _option(ctx):
+    from advisor.tools import run_tool
+    r = run_tool(ctx, "build_schedule", {"course_ids": ["61301", "61302", "61303", "61402"]})
+    return [s["section_id"] for s in r["options"][0]["sections"]]
+
+
+def test_choice_waits_for_approval_and_saves_only_after_it(ctx):
+    ctx.student_id = "S1007"
+    conv, ids = Conversation(system="x"), _option(ctx)
+    r = agent.propose_registration(conv, ctx, "אפשרות 1", ids)
+    assert r["status"] == "needs_approval" and conv.pending["args"]["section_ids"] == ids
+    assert not ctx.store.registered_courses("S1007")            # עוד לא נשמר כלום
+    r = resolve_pending(conv, ctx, None, True)                  # בלי פנייה למודל
+    assert "נשמרה" in r["answer"] and "61301" in ctx.store.registered_courses("S1007")
+    # בפעם השנייה כבר יש טיוטה, ולכן אין תיבת אישור
+    r = agent.propose_registration(conv, ctx, "אפשרות 1", ids)
+    assert r["status"] == "done" and conv.pending is None and "טיוטת רישום" in r["answer"]
+    # כל קריאת כלי בהיסטוריה קיבלה תוצאה, אחרת הספק דוחה את ההודעה הבאה
+    called = {c["id"] for m in conv.messages for c in m.get("tool_calls", [])}
+    assert called == {m["tool_call_id"] for m in conv.messages if m["role"] == "tool"}
+
+
+def test_choice_can_be_cancelled(ctx):
+    ctx.student_id = "S1007"
+    conv = Conversation(system="x")
+    agent.propose_registration(conv, ctx, "אשר", _option(ctx))
+    assert resolve_pending(conv, ctx, None, False)["answer"] == agent.CANCEL_ANSWER
+    assert not ctx.store.registered_courses("S1007")

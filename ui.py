@@ -56,7 +56,7 @@ code, pre { direction: ltr; text-align: left; }
 .st-key-approve button:hover { background: #185F36; }
 .st-key-approve button p { color: #fff; }
 .st-key-cancel button { min-height: 50px; }
-.st-key-pending, .st-key-opening { background: #fff; border: 1px solid var(--g4); border-radius: 12px; padding: 24px; }
+.st-key-pending, .st-key-opening, .st-key-choices { background: #fff; border: 1px solid var(--g4); border-radius: 12px; padding: 24px; }
 [class*="st-key-sched_"], [class*="st-key-reg_"] { background: #fff; border: 1px solid var(--g4); border-radius: 12px; padding: 18px 20px; }
 .stTabs [role="tab"] { min-height: 44px; padding: 0 14px; display: flex; align-items: center; }
 .stTabs [role="tab"] p { font-size: 17px; font-weight: 600; }

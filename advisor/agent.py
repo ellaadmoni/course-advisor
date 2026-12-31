@@ -42,7 +42,7 @@ HEBREW_FIXES = [
     (re.compile(r"ללא פערים|בלי פערים"), "בלי שעות חלון"),
     (re.compile(r"פער של (\d+) שעות"), r"\1 שעות חלון"),
     # שמות שדות ומונחים באנגלית שדלפו מהכלים (QA3, R14)
-    (re.compile(r"(?:\s+עם)?\s*\(?\b[a-z]+(?:_[a-z]+)+\s*=\s*(?:true|false|\d+)\b\)?"), ""),
+    (re.compile(r"(?:\s+עם)?\s*\(?`?\b[a-z]+(?:_[a-z]+)+\s*=\s*(?:true|false|\d+)\b`?\)?"), ""),
     (re.compile(r"(?:ה-)?section IDs?", re.IGNORECASE), "קודי הקבוצות"),
     (re.compile(r"\s*\((?:[a-z_]+)\s*\"[^\"]*\"\)"), ""),               # (group "ליבה")
     # פנייה בזכר שהמודל חוזר עליה (QA4, R22 ו-Y1)
@@ -51,6 +51,10 @@ HEBREW_FIXES = [
     (re.compile(r"(?<![\u0590-\u05FF])([לבמהוכש])\u2011(?=[\u0590-\u05FF])"), r"\1"),
     # הסבר על הממשק שהמודל מוסיף, למשל "(המערכת תציג לך אפשרות לאשר/לבטל)": התיבה כבר שם (QA4)
     (re.compile(r"\s*\([^()]*(?:לאשר|אשר)\s*/\s*(?:לבטל|בטל)[^()]*\)\.?"), ""),
+    # אותו הסבר עם מירכאות או עם המילה "כפתור": (המערכת תציג לך כפתור "אשר"/"בטל")
+    (re.compile(r"\s*\([^()]*(?:כפתור|אשר[\"“”״']*\s*/\s*[\"“”״']*(?:ל)?בטל)[^()]*\)\.?"), ""),
+    # סימני קוד או הדגשה שנשארו ריקים אחרי הניקוי: ` ` או ****
+    (re.compile(r"(?:\s+עם|,?\s+ולכן)?(?:\s+|^)(?:`\s*`|\*{4})(?![\w*`])"), ""),
     # שורה שמתחילה ב-⚠️ היא העתקה של אזהרה שכבר מוצגת בתיבה צבעונית
     (re.compile(r"(?m)^[ \t]*⚠️?[^\n]*\n?"), ""),
     (re.compile(r"\n{3,}"), "\n\n"),
@@ -278,6 +282,48 @@ def ask(conv, ctx, chat, user_text):
     conv.turn_start = len(conv.messages)
     conv.messages.append({"role": "user", "content": user_text})
     return _loop(conv, ctx, chat)
+
+
+# בחירה באפשרות שכבר מוצגת על המסך: "אפשרות 2", "תרשום אותי לאפשרות הראשונה", "אשר"
+_NUMBERS = {"1": 1, "2": 2, "3": 3, "אחת": 1, "שתיים": 2, "שלוש": 3,
+            "ראשונה": 1, "שנייה": 2, "שניה": 2, "שלישית": 3}
+_CHOICE_RE = re.compile(r"(?:(?:תרשום|תרשמי|רשום|רשמי|תאשר|אשר)(?: אותי)?(?: את)? |אני (?:רוצה|בוחרת)(?: את)? |בחרתי )?"
+                        r"(?:[לב]?ה?אפשרות (?:מספר )?)?ה?(" + "|".join(_NUMBERS) + ")")
+_APPROVE_WORDS = {"אשר", "אשרי", "תאשר", "מאשרת", "מאשר", "אישור", "אשר רישום", "תרשום אותי", "תרשמי אותי"}
+
+
+def option_choice(text, count):
+    """מספר האפשרות שהסטודנטית בחרה מתוך count שמוצגות, או None אם זו הודעה רגילה לסוכן.
+
+    מזהה רק הודעה שכולה בחירה. "אפשרות 1 אבל בלי חמישי" היא בקשה חדשה והולכת למודל.
+    "אשר" בלי מספר היא האפשרות הראשונה, הנוחה ביותר. בכל מקרה מוצגת קודם תיבת האישור.
+    """
+    t = re.sub(r"\s+", " ", re.sub(r"[.!,\"'“”]", " ", text or "")).strip()
+    if t in _APPROVE_WORDS:
+        return 1 if count else None
+    m = _CHOICE_RE.fullmatch(t)
+    n = _NUMBERS[m.group(1)] if m else None
+    return n if n and n <= count else None
+
+
+def propose_registration(conv, ctx, text, section_ids):
+    """בקשת רישום לאפשרות שכבר מוצגת, בלי עוד פנייה למודל. לא שומר כלום: מחכה ל"אשר" כמו כל רישום."""
+    conv.turn_start = len(conv.messages)
+    conv.steps, conv.requests, conv.pending = [], 0, None
+    call = {"id": f"choice_{len(conv.messages)}", "name": "save_registration", "args": {"section_ids": list(section_ids)}}
+    conv.messages.append({"role": "user", "content": text})
+    conv.messages.append({"role": "assistant", "content": "", "tool_calls": [{
+        "id": call["id"], "type": "function",
+        "function": {"name": call["name"], "arguments": json.dumps(call["args"])}}]})
+    problems = registration_problems(ctx, call["args"]["section_ids"])
+    if problems:
+        _tool_result(conv, call["id"], call["name"], call["args"],
+                     {"error": "אי אפשר לרשום את הקבוצות האלה", "violations": problems})
+        answer = "אי אפשר לרשום את האפשרות הזו: " + "; ".join(problems)
+        conv.messages.append({"role": "assistant", "content": answer})
+        return {"status": "done", "answer": answer}
+    conv.pending = call
+    return {"status": "needs_approval", "pending": call}
 
 
 def resolve_pending(conv, ctx, chat, approved):
