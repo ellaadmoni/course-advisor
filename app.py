@@ -316,6 +316,56 @@ def run_agent(fn, *args):
                                          "steps": list(conv.steps)})
 
 
+def open_options():
+    """האפשרויות שאפשר להירשם אליהן עכשיו, והצעדים שבנו אותן: מהתשובה האחרונה, או מזו שלפני "בטל"."""
+    for m in reversed(st.session_state.display):
+        if m["role"] == "user":
+            continue
+        steps = m.get("steps", [])
+        sched = next((s["result"] for s in reversed(steps)
+                      if s["tool"] == "build_schedule" and s["result"].get("options")), None)
+        if sched and steps[-1]["tool"] != "save_registration":
+            return sched["options"], steps
+        if not (steps and steps[-1]["tool"] == "save_registration" and "error" in (steps[-1]["result"] or {})
+                and m["text"] == agent.CANCEL_ANSWER):
+            break
+    return [], []
+
+
+def choose_option(number, text):
+    """פותח את תיבת האישור לאפשרות שנבחרה. לא פונה למודל, ולא שומר כלום לפני "אשר"."""
+    options, steps = open_options()
+    option = next(o for o in options if o["option"] == number)
+    st.session_state.display.append({"role": "user", "text": text})
+    conv = st.session_state.conv
+    result = agent.propose_registration(conv, ctx, text, [s["section_id"] for s in option["sections"]])
+    if result["status"] == "done":
+        st.session_state.display.append({"role": "assistant", "text": result["answer"], "steps": list(conv.steps)})
+    else:
+        st.session_state.choice_steps = steps        # האזהרות של המערכת מוצגות גם בתיבת האישור
+
+
+def render_choices():
+    """כפתורי רישום מתחת לתשובה: אפשרות אחת - "אשר רישום" מיד. כמה אפשרויות - כפתור לכל אחת."""
+    options, _ = open_options()
+    if not options:
+        return
+    with st.container(key="choices"):
+        if len(options) == 1:
+            st.markdown("**לשמור את המערכת הזו כטיוטת רישום?** שום דבר לא נשמר לפני האישור.")
+            if st.button("אשר רישום", key="approve", width="stretch"):
+                choose_option(options[0]["option"], "אשר רישום")
+                if st.session_state.conv.pending:
+                    run_agent(agent.resolve_pending, True)
+                st.rerun()
+            return
+        st.markdown("**לאיזו אפשרות לרשום אותך?** לפני השמירה תוצג תיבת אישור.")
+        for col, o in zip(st.columns(len(options)), options):
+            if col.button(f"אפשרות {o['option']}", key=f"choose_{o['option']}", width="stretch"):
+                choose_option(o["option"], f"תרשום אותי לאפשרות {o['option']}")
+                st.rerun()
+
+
 # ----------------------------------------------------------------- מסך ראשי
 tab_chat, tab_regs = st.tabs(["שיחה עם היועץ", "הרישומים שלי"])
 
@@ -340,7 +390,8 @@ with tab_chat:
         with st.container(key="pending"):
             show(ui.title("לאשר את הרישום?", ui.pill("ממתין לאישור שלך", "warn")))
             # האזהרות של התור הזה (מבחנים באותו יום, ליבה שנוספה...) מוצגות כבר עכשיו, לפני האישור (QA4)
-            render_alerts([s for s in conv.steps if s["tool"] != "save_registration"])
+            render_alerts([s for s in (conv.steps or st.session_state.get("choice_steps") or [])
+                           if s["tool"] != "save_registration"])
             rows = []
             for sec_id in p["args"].get("section_ids", []):
                 s = store.find_section(sec_id)
@@ -366,9 +417,17 @@ with tab_chat:
                 run_agent(agent.resolve_pending, False)
                 st.rerun()
 
+    else:
+        render_choices()
+
     prompt = st.chat_input("מה תרצי לבדוק?", disabled=bool(conv.pending))
     prompt = prompt or st.session_state.pop("queued", None)
+    choice = agent.option_choice(prompt, len(open_options()[0])) if prompt else None
+    if choice:
+        choose_option(choice, prompt)
+        st.rerun()
     if prompt:
+        st.session_state.choice_steps = []
         st.session_state.display.append({"role": "user", "text": prompt})
         show_message(st.session_state.display[-1])
         run_agent(agent.ask, prompt)
