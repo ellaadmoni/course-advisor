@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>יועץ הרישום</title>
+<meta name="description" content="סוכן AI שבונה לסטודנטית מערכת שעות בלי התנגשויות, ושומר רישום רק אחרי שהיא מאשרת.">
+<meta property="og:title" content="יועץ הרישום">
+<meta property="og:description" content="סוכן AI שבונה מערכת שעות בלי התנגשויות.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%232F5BD7'/%3E%3Ccircle cx='32' cy='32' r='12' fill='white'/%3E%3Cellipse cx='32' cy='32' rx='22' ry='7' transform='rotate(-20 32 32)' fill='none' stroke='white' stroke-width='3'/%3E%3C/svg%3E">
+<!-- מבנה הדף מבוסס על Academic Project Page Template, ברישיון CC BY-SA 4.0: https://github.com/eliahuhorwitz/Academic-project-page-template -->
+<style>
+@font-face{font-family:'IBM Plex Sans Hebrew';font-weight:400;font-display:swap;src:url(assets/ibm-plex-sans-hebrew-hebrew-400-normal.woff2) format('woff2');unicode-range:U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}
+@font-face{font-family:'IBM Plex Sans Hebrew';font-weight:400;font-display:swap;src:url(assets/ibm-plex-sans-hebrew-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2018-201D,U+2026,U+0302}
+@font-face{font-family:'IBM Plex Sans Hebrew';font-weight:500;font-display:swap;src:url(assets/ibm-plex-sans-hebrew-hebrew-500-normal.woff2) format('woff2');unicode-range:U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}
+@font-face{font-family:'IBM Plex Sans Hebrew';font-weight:500;font-display:swap;src:url(assets/ibm-plex-sans-hebrew-latin-500-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2018-201D,U+2026,U+0302}
+@font-face{font-family:'IBM Plex Sans Hebrew';font-weight:600;font-display:swap;src:url(assets/ibm-plex-sans-hebrew-hebrew-600-normal.woff2) format('woff2');unicode-range:U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}
+@font-face{font-family:'IBM Plex Sans Hebrew';font-weight:600;font-display:swap;src:url(assets/ibm-plex-sans-hebrew-latin-600-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2018-201D,U+2026,U+0302}
+@font-face{font-family:'IBM Plex Sans Hebrew';font-weight:700;font-display:swap;src:url(assets/ibm-plex-sans-hebrew-hebrew-700-normal.woff2) format('woff2');unicode-range:U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}
+@font-face{font-family:'IBM Plex Sans Hebrew';font-weight:700;font-display:swap;src:url(assets/ibm-plex-sans-hebrew-latin-700-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2018-201D,U+2026,U+0302}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:#F6F8FC;color:#1D2433;font:17px/1.6 'IBM Plex Sans Hebrew',Arial,sans-serif}
+.wrap{max-width:1240px;margin:0 auto;padding-inline:32px}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(44px,6vw,68px);line-height:1.08;font-weight:700}
+h2{font-size:clamp(26px,3vw,32px);line-height:1.2;font-weight:700}
+h3{font-size:20px;line-height:1.35;font-weight:700}
+b{font-weight:600}
+a{color:#2F5BD7}a:hover{color:#2347AE}
+a:focus-visible{outline:3px solid #8FAEF5;outline-offset:3px;border-radius:6px}
+img,iframe{display:block;width:100%;height:auto}
+.card{background:#fff;border:1px solid #E3E7EE;border-radius:12px}
+header{background:#fff;border-bottom:1px solid #E3E7EE;padding:14px 0 60px}
+.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 24px}
+.brand{display:flex;align-items:center;gap:12px;font-size:19px;font-weight:700}
+nav{display:flex;flex-wrap:wrap;margin-inline:-14px}
+nav a{color:#4A5568;text-decoration:none;padding:10px 14px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.32fr);align-items:center;gap:36px 48px;margin-top:44px}
+.lead{margin:18px 0 26px;font-size:21px;line-height:1.55;max-width:440px;color:#4A5568}
+.btns{display:flex;flex-wrap:wrap;gap:10px}
+.btn{display:inline-flex;align-items:center;min-height:50px;padding:0 24px;font-size:18px;font-weight:600;text-decoration:none;border-radius:8px;border:1px solid #C9D0DB;color:#1D2433;background:#fff}
+.btn:hover{border-color:#606A7B;color:#1D2433}
+.btn.main{background:#2F5BD7;border-color:#2F5BD7;color:#fff}.btn.main:hover{background:#2347AE;border-color:#2347AE;color:#fff}
+.small{margin-top:16px;font-size:16px;color:#606A7B}
+.video{aspect-ratio:16/9;border-radius:12px;overflow:hidden;border:1px solid #E3E7EE;background:#DCE6FC}
+.video iframe{height:100%;border:0}
+.soon{position:relative;height:100%}.soon img{height:100%;object-fit:cover;object-position:top}
+.soon span{position:absolute;inset:auto 0 0;padding:12px 20px;background:#DCE6FC;color:#2347AE;font-weight:600}
+section{padding-top:56px}
+section h2{margin-bottom:18px}
+.intro{max-width:680px;margin-bottom:22px;color:#4A5568}
+.intro.wide{max-width:none}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+figure{overflow:hidden}
+figcaption{padding:18px 22px 14px}
+.q{display:inline-block;background:#2F5BD7;color:#fff;font-weight:600;padding:7px 16px;border-radius:10px;margin-bottom:10px}
+figcaption p{color:#4A5568}
+.tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px 32px;padding:26px}
+.tools code{display:block;text-align:right;font:500 15px/1.5 'IBM Plex Sans Hebrew',Arial,sans-serif;color:#2F5BD7;margin:2px 0 6px}
+.tools p{color:#4A5568}
+.results{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.32fr);gap:30px 56px;align-items:start}
+.results p{margin-bottom:12px}
+.bars{padding:26px;display:flex;flex-direction:column;gap:24px}
+.bar-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-bottom:7px}
+.tag{display:inline-block;background:#DCE6FC;color:#2347AE;font-size:14px;font-weight:600;line-height:1.2;padding:4px 10px;border-radius:6px;margin-inline-start:6px}
+.track{position:relative;height:26px;border-radius:6px;background:#E3E7EE;overflow:hidden}
+.track i{position:absolute;inset-block:0;inset-inline-start:0;background:#C9D0DB}.chosen .track i{background:#8FAEF5}
+.track s{position:absolute;top:7px;height:12px;border-inline:2px solid #1D2433;background:linear-gradient(#1D2433,#1D2433) center/100% 2px no-repeat}
+.bar-note{margin-top:5px;font-size:15px;color:#606A7B}
+footer{margin-top:64px;background:#fff;border-top:1px solid #E3E7EE;color:#4A5568;font-size:16px;padding:28px 0}
+footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:18px 40px}
+footer b{color:#1D2433}footer .legal{max-width:500px}
+@media (max-width:900px){.hero,.results,.pair{grid-template-columns:minmax(0,1fr)}.tools{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{margin-top:28px}header{padding-bottom:40px}}
+@media (max-width:560px){.wrap{padding-inline:18px}.tools{grid-template-columns:minmax(0,1fr)}nav a{padding:10px 9px}nav{margin-inline:-9px}section{padding-top:44px}.bars,.tools{padding:20px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="top"><div class="brand"><svg width="42" height="42" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32" fill="#2F5BD7"/><circle cx="32" cy="32" r="12" fill="#fff"/><ellipse cx="32" cy="32" rx="22" ry="7" transform="rotate(-20 32 32)" fill="none" stroke="#fff" stroke-width="3"/></svg><span>אוניברסיטת מאדים</span></div>
+<nav aria-label="תפריט הדף"><a href="#video">סרטון</a><a href="#example">דוגמה</a><a href="#how">איך זה עובד</a><a href="#results">תוצאות</a></nav></div>
+<div class="hero"><div><h1>יועץ הרישום</h1>
+<p class="lead">סוכן AI שבונה לסטודנטית מערכת שעות בלי התנגשויות, ושומר רישום רק אחרי שהיא מאשרת.</p>
+<div class="btns"><a class="btn main" href="https://registration-advisor.streamlit.app">לדמו החי</a><a class="btn" href="https://github.com/ellaadmoni/course-advisor">הקוד ב-GitHub</a><a class="btn" href="report.pdf">הדוח (PDF)</a></div>
+<p class="small">הטעינה הראשונה של הדמו יכולה לקחת עד דקה. <a href="https://youtu.be/uk6HU3xprjU" style="color:inherit">לצפייה בסרטון ביוטיוב</a></p></div>
+<div id="video" class="video"><iframe src="https://www.youtube-nocookie.com/embed/uk6HU3xprjU?rel=0" title="סרטון הדמו של יועץ הרישום" allow="encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div></div>
+</div></header>
+<main class="wrap">
+<section id="example"><h2>משנים דבר אחד, והוא בונה הכול מחדש</h2>
+<p class="intro">שתי תשובות מאותה שיחה באפליקציה. ביום חמישי היו גם תרגול של קורס חובה וגם קורס בחירה.</p>
+<div class="pair">
+<figure class="card"><figcaption><span class="q">תציע לי מה לקחת בסמסטר הבא</span><p>שלושה קורסי חובה וקורס בחירה מההתמחות, 13 נקודות זכות.</p></figcaption><img src="assets/schedule-first.jpg" width="1106" height="782" alt="מערכת שעות עם 13 נקודות זכות. ביום חמישי תרגול של פרויקט הגמר ולמידת מכונה יישומית"></figure>
+<figure class="card"><figcaption><span class="q">תבנה לי את אותה מערכת, אבל בלי יום חמישי</span><p>התרגול עבר לרביעי. קורס הבחירה ירד, והוא אומר למה.</p></figcaption><img src="assets/schedule-no-thursday.jpg" width="1106" height="730" alt="מערכת שעות עם 10 נקודות זכות. יום חמישי חופשי, והתרגול של פרויקט הגמר ביום רביעי"></figure>
+</div></section>
+<section id="how"><h2>ארבעה כלים, החלטה אחת שלך</h2>
+<p class="intro wide">המודל מבין את הבקשה ובוחר כלי.<br>זכאות, התנגשויות ונקודות זכות מחושבות רק בקוד, וכל צעד גלוי באפליקציה.</p>
+<div class="card tools">
+<div><h3>מחפש קורסים</h3><code dir="ltr">search_courses</code><p>גם כשהשם כתוב חלקית או עם טעות.</p></div>
+<div><h3>בודק זכאות</h3><code dir="ltr">check_eligibility</code><p>דרישות קדם, ציון מינימום, מקום פנוי ומה נשאר לתואר.</p></div>
+<div><h3>בונה מערכת</h3><code dir="ltr">build_schedule</code><p>עד 3 אפשרויות בלי התנגשויות. קורסי ליבה לא יורדים.</p></div>
+<div><h3>שומר טיוטה</h3><code dir="ltr">save_registration</code><p>רק אחרי שהסטודנטית לוחצת "אשר".</p></div>
+</div></section>
+<section id="results" class="results"><div><h2>שלושה מודלים, אותו מבחן</h2>
+<p>שאלנו כל מודל 38 שאלות. כל תשובה נבדקה בקוד, מול כלל שנכתב מראש. הקו הכהה על כל עמודה הוא רווח וילסון 95%.</p>
+<p><b>הרווחים חופפים, ולכן אי אפשר לקבוע שמודל אחד טוב יותר.</b> בחרנו ב-GPT-OSS 120B: הוא ענה מהר יותר מ-Qwen (כולל המתנות), והוא לא במצב preview.</p>
+<p>המודל שבחרנו הצליח בכל 16 מקרי הקצה. בשאלות הרגילות Qwen הצליח יותר: 13 מתוך 14, לעומת 10.</p>
+<p>כששאלנו כמה נקודות זכות צריך כדי לקבל מעונות, המודל הקטן המציא: "120". שני האחרים לא המציאו תשובה.</p></div>
+<div class="card bars">
+<div class="bar chosen"><div class="bar-head"><span><b dir="ltr">GPT-OSS 120B</b> <span class="tag">המודל שבחרנו</span></span><b>34 מתוך 38 (89%)</b></div>
+<div class="track" role="img" aria-label="GPT-OSS 120B: 34 מתוך 38, רווח וילסון 76 עד 96 אחוז"><i style="width:89.5%"></i><s style="inset-inline-start:75.9%;width:20.0%"></s></div>
+<div class="bar-note">רווח וילסון: 76% עד 96%. זמן ממוצע לשאלה: 30 שניות</div></div>
+<div class="bar"><div class="bar-head"><span><b dir="ltr">Qwen 3.8 27B</b></span><b>35 מתוך 38 (92%)</b></div>
+<div class="track" role="img" aria-label="Qwen 3.8 27B: 35 מתוך 38, רווח וילסון 79 עד 97 אחוז"><i style="width:92.1%"></i><s style="inset-inline-start:79.2%;width:18.1%"></s></div>
+<div class="bar-note">רווח וילסון: 79% עד 97%. זמן ממוצע לשאלה: 58 שניות</div></div>
+<div class="bar"><div class="bar-head"><span><b dir="ltr">GPT-OSS 20B</b></span><b>27 מתוך 38 (71%)</b></div>
+<div class="track" role="img" aria-label="GPT-OSS 20B: 27 מתוך 38, רווח וילסון 55 עד 83 אחוז"><i style="width:71.1%"></i><s style="inset-inline-start:55.2%;width:27.8%"></s></div>
+<div class="bar-note">רווח וילסון: 55% עד 83%. זמן ממוצע לשאלה: 33 שניות</div></div>
+</div></section>
+</main>
+<footer><div class="wrap"><div><b>אלה אדמוני, ירדן לוקר, דניאל אזולאי</b><br>פרויקט גמר בקורס מודלי שפה וסוכנים ממוחשבים<br>למסלול מערכות מידע</div>
+<div class="legal">אוניברסיטת מאדים היא בדיונית, וכל הנתונים סינתטיים.<br>הדף מבוסס על <a href="https://github.com/eliahuhorwitz/Academic-project-page-template">Academic Project Page Template</a>, ומופץ ברישיון <a href="https://creativecommons.org/licenses/by-sa/4.0/" style="white-space:nowrap">CC BY-SA 4.0</a>.</div></div></footer>
+</body>
+</html>
